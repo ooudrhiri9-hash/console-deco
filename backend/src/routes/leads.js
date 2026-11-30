@@ -16,7 +16,7 @@ export const adminLeadRoutes = Router();
 
 export const LEAD_REF = /^MD-[A-HJ-NP-Z2-9]{4}$/;
 
-const CHANNELS = ['whatsapp_float', 'whatsapp_checkout', 'whatsapp_contact', 'whatsapp_other'];
+const CHANNELS = ['whatsapp_float', 'whatsapp_checkout', 'whatsapp_contact', 'whatsapp_cart', 'whatsapp_other'];
 
 /** _fbp / _fbc as the pixel writes them: fb.<n>.<timestamp>.<value>. */
 export const fbId = (v) => {

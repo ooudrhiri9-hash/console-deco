@@ -9,6 +9,8 @@ import { formatPrice } from '@/lib/format';
 import { choiceLabels } from '@/lib/options';
 import { useCart } from './CartProvider';
 import ProductImage from './ProductImage';
+import { ArrowIcon } from './Icons';
+import { CartReassurance, CartWhatsapp } from './CartReassurance';
 
 export default function CartView({ locale }: { locale: Locale }) {
   const t = getDict(locale);
@@ -117,9 +119,14 @@ export default function CartView({ locale }: { locale: Locale }) {
 
         {quoted && <p className="small muted">{t.cart.quoteNote}</p>}
 
-        <Link href={routes.checkout(locale)} className="btn btn--primary btn--block" style={{ marginTop: '1.25rem' }}>
+        <CartReassurance locale={locale} />
+
+        <Link href={routes.checkout(locale)} className="btn btn--primary btn--block btn--checkout" style={{ marginTop: '1rem' }}>
           {t.cart.checkout}
+          <ArrowIcon size={18} />
         </Link>
+
+        <CartWhatsapp locale={locale} />
       </aside>
     </div>
   );

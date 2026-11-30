@@ -895,8 +895,39 @@ p { text-wrap: pretty; }
   border-top: 1px solid var(--line);
 }
 .drawer__foot .summary__row--total { margin: 0; border-top: 0; padding-top: 0; }
-.drawer__note { font-size: 0.82rem; color: var(--ink-soft); text-align: center; }
-.drawer__cart { justify-self: center; font-size: 0.85rem; }
+.drawer__links { display: flex; justify-content: center; gap: 1.5rem; font-size: 0.85rem; color: var(--ink-soft); }
+
+/* Panier : paiement, livraison, délai — juste au-dessus du bouton Commander. */
+.cart-reassure {
+  list-style: none; margin: 0; padding: 0.8rem 0.9rem; display: grid; gap: 0.6rem;
+  background: #f7f4ee; border: 1px solid var(--line); border-radius: var(--radius);
+}
+.summary .cart-reassure { margin-top: 1.25rem; }
+.cart-reassure li { display: grid; grid-template-columns: 20px 1fr; gap: 0.7rem; align-items: start; }
+.cart-reassure svg { color: var(--brass-deep); margin-top: 1px; }
+.cart-reassure strong { display: block; font-size: 0.86rem; font-weight: 500; line-height: 1.3; }
+.cart-reassure small { display: block; font-size: 0.78rem; color: var(--ink-soft); line-height: 1.4; }
+/* Petit téléphone : les trois titres suffisent, la pièce ajoutée reste visible. */
+@media (max-height: 720px) {
+  .drawer .cart-reassure { gap: 0.4rem; padding-block: 0.6rem; }
+  .drawer .cart-reassure small { display: none; }
+}
+
+/* Le bouton qui mène au formulaire : plus haut, plus gras, flèche et montant. */
+.btn--checkout {
+  padding-block: 1.15rem; font-size: 0.9rem; font-weight: 600; letter-spacing: 0.08em;
+  box-shadow: 0 8px 20px -10px rgba(20, 18, 15, 0.55);
+}
+.btn--checkout svg { transition: transform var(--fast) var(--ease); }
+.btn--checkout:hover svg { transform: translateX(3px); }
+.btn__amount { font-weight: 500; letter-spacing: 0.04em; text-transform: none; }
+
+/* WhatsApp en second : contour vert, pour ne pas concurrencer « Commander ». */
+.cart-ask { display: grid; gap: 0.45rem; }
+.summary .cart-ask { margin-top: 1rem; }
+.cart-ask__title { font-size: 0.82rem; color: var(--ink-soft); text-align: center; }
+.btn--whatsapp-soft { border-color: var(--whatsapp-btn); color: var(--whatsapp-btn); background: #fff; }
+.btn--whatsapp-soft:hover { background: var(--whatsapp-btn); color: #fff; }
 @keyframes drawer-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes drawer-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .drawer__panel, .drawer__backdrop { animation: none; } }

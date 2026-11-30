@@ -53,6 +53,25 @@ export function productMessage(
   return lines.filter((l) => l !== '').join('\n');
 }
 
+/**
+ * « J'ai une question sur mon panier » — depuis le panier, avant le formulaire.
+ * Le contenu part avec le message : la première réponse peut porter sur la
+ * question, pas sur « quelle pièce ? ».
+ */
+export function cartQuestionMessage(lines: OrderLine[], locale: Locale): string {
+  const fr = locale === 'fr';
+  const items = lines.flatMap((l) => [
+    `• ${l.name} (${l.id}) × ${l.qty}${l.price > 0 ? ` — ${formatPrice(l.price * l.qty, locale)}` : ''}`,
+    ...(l.picked || []).map((o) => `   ${o.name} : ${o.label}`),
+  ]);
+  return [
+    fr ? `Bonjour ${site.brandShort},` : `Hello ${site.brandShort},`,
+    '',
+    fr ? 'J’ai une question avant de commander. Mon panier :' : 'I have a question before ordering. My cart:',
+    ...items,
+  ].join('\n');
+}
+
 export interface OrderLine {
   id: string;
   name: string;

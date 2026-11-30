@@ -212,6 +212,15 @@ export const dict = {
         'Les pièces sur devis ne sont pas comptées dans ce total : nous vous confirmons leur prix avant de lancer la fabrication.',
       checkout: 'Finaliser la commande',
       continue: 'Continuer mes achats',
+      // Les deux inquiétudes d'un acheteur marocain devant un panier : « je
+      // paie quand ? » et « ça arrive quand, et combien ? ». Réponse avant le bouton.
+      reassure: [
+        { title: 'Paiement à la livraison', text: 'En espèces, à la réception. Rien à payer en ligne.' },
+        { title: 'Livraison gratuite partout au Maroc', text: 'Emballage renforcé pour le transport.' },
+        { title: 'Délai confirmé par téléphone', text: 'Nous vous appelons avant l’expédition pour fixer la date selon votre ville.' },
+      ],
+      askTitle: 'Une question avant de commander ?',
+      askCta: 'Écrivez-nous sur WhatsApp',
     },
     checkout: {
       title: 'Finaliser la commande',
@@ -479,6 +488,13 @@ export const dict = {
         'Pieces quoted on request are not included in this total: we confirm their price before production starts.',
       checkout: 'Checkout',
       continue: 'Continue shopping',
+      reassure: [
+        { title: 'Cash on delivery', text: 'Pay in cash when it arrives. Nothing to pay online.' },
+        { title: 'Free delivery across Morocco', text: 'Reinforced packaging for transport.' },
+        { title: 'Delivery date confirmed by phone', text: 'We call you before shipping to set the date for your city.' },
+      ],
+      askTitle: 'A question before ordering?',
+      askCta: 'Message us on WhatsApp',
     },
     checkout: {
       title: 'Checkout',

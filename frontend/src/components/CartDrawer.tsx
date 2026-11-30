@@ -8,7 +8,8 @@ import { routes } from '@/lib/routes';
 import { formatPrice } from '@/lib/format';
 import { choiceLabels } from '@/lib/options';
 import { useCart } from './CartProvider';
-import { CloseIcon } from './Icons';
+import { ArrowIcon, CloseIcon } from './Icons';
+import { CartReassurance, CartWhatsapp } from './CartReassurance';
 import ProductImage from './ProductImage';
 
 /**
@@ -79,16 +80,24 @@ export default function CartDrawer({ locale }: { locale: Locale }) {
             <span>{t.cart.total}</span>
             <span>{subtotal > 0 ? formatPrice(subtotal, locale) : t.common.onRequest}</span>
           </div>
-          <p className="drawer__note">{t.products.drawerNote}</p>
-          <Link href={routes.checkout(locale)} className="btn btn--primary btn--block" onClick={closeDrawer}>
+          <CartReassurance locale={locale} />
+          {/* Le seul bouton plein du panneau : plus grand, avec le montant, pour
+              qu'aucune autre action ne lui dispute l'œil. « Continuer » devient
+              un simple lien. */}
+          <Link href={routes.checkout(locale)} className="btn btn--primary btn--block btn--checkout" onClick={closeDrawer}>
             {t.products.drawerCheckout}
+            {subtotal > 0 && <span className="btn__amount">· {formatPrice(subtotal, locale)}</span>}
+            <ArrowIcon size={18} />
           </Link>
-          <button type="button" className="btn btn--outline btn--block" onClick={closeDrawer}>
-            {t.products.drawerContinue}
-          </button>
-          <Link href={routes.cart(locale)} className="drawer__cart link-underline" onClick={closeDrawer}>
-            {t.products.viewCart}
-          </Link>
+          <CartWhatsapp locale={locale} />
+          <div className="drawer__links">
+            <button type="button" className="link-underline" onClick={closeDrawer}>
+              {t.products.drawerContinue}
+            </button>
+            <Link href={routes.cart(locale)} className="link-underline" onClick={closeDrawer}>
+              {t.products.viewCart}
+            </Link>
+          </div>
         </div>
       </aside>
     </div>

@@ -12,7 +12,7 @@ import type { Locale } from '@/i18n/config';
 import { track } from './pixel';
 import { waLink } from './whatsapp';
 
-export type LeadChannel = 'whatsapp_float' | 'whatsapp_checkout' | 'whatsapp_contact';
+export type LeadChannel = 'whatsapp_float' | 'whatsapp_checkout' | 'whatsapp_contact' | 'whatsapp_cart';
 
 // No I, O, 0, 1: the reference is read off a phone screen and typed by hand.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
