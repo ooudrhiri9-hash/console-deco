@@ -267,6 +267,43 @@ adminOrderRoutes.patch('/orders/:reference', requireAdmin, async (req, res) => {
   }
 });
 
+/**
+ * Admin: note that a WhatsApp message was sent by hand from /admin (the button
+ * opens WhatsApp with the text ready; the person sending it presses Send).
+ * The time drives the call list: a confirmation left unanswered for 3 h means
+ * « À rappeler ». A second send of the same kind keeps the first time and
+ * counts the attempts.
+ */
+const CONTACT_KINDS = { confirm: 'confirm', reminder: 'reminder', shipping: 'shipping' };
+
+adminOrderRoutes.post('/orders/:reference/contact', requireAdmin, async (req, res) => {
+  try {
+    const kind = CONTACT_KINDS[clean(req.body?.kind, 20)];
+    if (!kind) {
+      res.status(400).json({ error: 'Type de message inconnu (confirm, reminder, shipping).' });
+      return;
+    }
+    const order = await store.orders.get(req.params.reference);
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const previous = order.contact?.[kind];
+    const updated = await store.orders.update(order.reference, {
+      contact: {
+        ...(order.contact || {}),
+        [kind]: { firstAt: previous?.firstAt || now, lastAt: now, count: (previous?.count || 0) + 1 },
+      },
+      updatedAt: now,
+    });
+    res.json({ ok: true, order: updated });
+  } catch (e) {
+    console.error('[order contact]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
 adminOrderRoutes.delete('/orders/:reference', requireAdmin, async (req, res) => {
   try {
     const done = await store.orders.remove(req.params.reference);

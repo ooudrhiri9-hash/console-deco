@@ -1,15 +1,60 @@
 # WhatsApp order confirmation
 
-When a customer places an order, the API sends them a WhatsApp message with two buttons:
+When a customer places an order, the API sends them a WhatsApp message (template `confirmation_commande_v2`), in French and darija, with three buttons:
 
 > Bonjour Sara, merci pour votre commande **CMD-8F3K2Q** chez Maison Déco.
-> Montant : **1 250 DH**, payable à la livraison.
+> Articles : Tableau Visages × 1
+> Total : **1 250 DH**, à payer à la livraison.
+> Adresse de livraison : Casablanca — 12 rue des Fleurs, 3e étage
 > Merci de confirmer votre commande.
-> **[ Confirmer ]  [ Annuler ]**
+>
+> شكرا على الطلبية ديالك عند Maison Déco. عافاك أكد الطلبية …
+>
+> **[ Confirmer / تأكيد ]  [ Annuler / إلغاء ]  [ Modifier / تعديل ]**
 
 - **Confirmer**: the order moves to **Confirmée** and the customer gets a thank-you message.
 - **Annuler**: the order moves to **Annulée** and the customer gets an acknowledgement.
+- **Modifier**: the order stays **Nouvelle**, shows **"Veut modifier — à rappeler"** in the admin, and the customer is invited to write what to change.
 - **No answer after 3 h, send failed, or quote order**: the admin shows **"À rappeler"**. Filter *Commandes → Statut → À rappeler* to get the call list.
+
+## Two ways to connect
+
+| | **360dialog (recommended)** | **Meta direct** |
+|---|---|---|
+| Keeps +212 665-202495 in the WhatsApp Business app on the phone | ✅ ("coexistence") | ❌ the number becomes API-only |
+| Server variables | `D360_API_KEY`, `WHATSAPP_WEBHOOK_SECRET` | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` |
+| Cost | 360dialog monthly fee + Meta message price | Meta message price only |
+
+The code chooses 360dialog as soon as `D360_API_KEY` is set (or force it with `WHATSAPP_PROVIDER=360dialog|meta`).
+
+## Setup with 360dialog (coexistence)
+
+1. **Phone:** WhatsApp Business app **2.24.17 or newer**. The account must have been active for at least 7 days.
+2. **Meta:** add a **payment method** in WhatsApp Manager (business-initiated messages are billed). ⚠ Do **not** add the number by hand in WhatsApp Manager → "Add phone number": Meta would move it to the API instead of coexistence.
+3. **360dialog:** sign up, then *Add channel* → *Yes, Business App* → scan the QR code from the app (*Settings → Linked devices*). Optional: chat history sync.
+4. **360dialog:** create an **API key** for the number.
+5. **Server** (`/srv/maisondeco/backend/.env`):
+   ```
+   D360_API_KEY=...
+   WHATSAPP_WEBHOOK_SECRET=<long random string>
+   WHATSAPP_TEMPLATE_CONFIRM=confirmation_commande_v2
+   WHATSAPP_TEMPLATE_LANGS=fr
+   ```
+   Then `pm2 reload maisondeco-api --update-env`. The boot log prints `WhatsApp : confirmation des commandes activée (360dialog).`
+6. **Register the webhook and submit the template** (from `/srv/maisondeco/backend`):
+   ```
+   node scripts/whatsapp-setup.mjs webhook
+   node scripts/whatsapp-setup.mjs template
+   node scripts/whatsapp-setup.mjs status      # wait for APPROVED
+   node scripts/whatsapp-setup.mjs test 06XXXXXXXX
+   ```
+7. **Keep coexistence alive:** open the WhatsApp Business app at least once every **13 days**, and don't uninstall it.
+
+360dialog doesn't sign webhooks: it sends back the `x-maisondeco-secret` header registered in step 6, and any call without it is refused (401). Coexistence also sends the messages you type in the app (`smb_message_echoes`) and history syncs; the server acknowledges and ignores them.
+
+## Setup with Meta direct (number reserved for the API)
+
+The steps below are for this route. For 360dialog, follow the section above instead.
 - A second tap on an order that is already confirmed or cancelled changes nothing. The customer is told the current status.
 - **Quote orders** (price on request / custom size) are **not** sent automatically: there is no price to confirm yet. After calling, use **"Envoyer la confirmation WhatsApp"** in the order detail.
 - With the WhatsApp variables empty, everything works exactly as before.
@@ -35,16 +80,12 @@ When a customer places an order, the API sends them a WhatsApp message with two 
 5. **App secret**: *App settings → Basic → App secret*, which goes in `WHATSAPP_APP_SECRET`.
 6. **Message template**: *WhatsApp Manager → Message templates → Create*
    - Category: **Utility**
-   - Name: `confirmation_commande`
+   - Name: `confirmation_commande_v2`
    - Language: **French**
-   - Body:
-     ```
-     Bonjour {{1}}, merci pour votre commande {{2}} chez Maison Déco.
-     Montant : {{3}} DH, payable à la livraison.
-     Merci de confirmer votre commande.
-     ```
-     Sample values: `Sara`, `CMD-8F3K2Q`, `1 250`
-   - Buttons: **Quick reply** → `Confirmer`, then **Quick reply** → `Annuler` (in that order: button 0 = confirm, 1 = cancel).
+   - Body: copy `TEMPLATE_BODY` from `backend/scripts/whatsapp-setup.mjs` (French + darija, variables
+     {{1}} first name · {{2}} reference · {{3}} products · {{4}} total · {{5}} address).
+     Sample values: `Sara`, `CMD-8F3K2Q`, `Tableau Visages × 1`, `1 250`, `Casablanca — 12 rue des Fleurs, 3e étage`
+   - Buttons, in this order: **Quick reply** `Confirmer / تأكيد`, `Annuler / إلغاء`, `Modifier / تعديل` (button 0 = confirm, 1 = cancel, 2 = change).
    - Optional: add an **English** translation of the same template, then set `WHATSAPP_TEMPLATE_LANGS=fr,en` so /en customers receive it in English.
 7. **Webhook**: *WhatsApp → Configuration → Webhook*
    - Callback URL: `https://maisondeco.ma/api/webhooks/whatsapp`
@@ -58,7 +99,7 @@ WHATSAPP_TOKEN=EAAG...
 WHATSAPP_PHONE_NUMBER_ID=1234567890
 WHATSAPP_APP_SECRET=abcdef...
 WHATSAPP_VERIFY_TOKEN=some-long-random-string
-WHATSAPP_TEMPLATE_CONFIRM=confirmation_commande
+WHATSAPP_TEMPLATE_CONFIRM=confirmation_commande_v2
 WHATSAPP_TEMPLATE_LANGS=fr
 ```
 

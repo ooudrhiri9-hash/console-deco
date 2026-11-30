@@ -11,6 +11,7 @@ export type AdminProduct = Product & {
 export type AdminCategory = Category;
 
 export type OrderStatus = 'nouvelle' | 'confirmee' | 'expediee' | 'livree' | 'annulee';
+export type ContactKind = 'confirm' | 'reminder' | 'shipping';
 
 export type OrderLine = {
   id: string;
@@ -62,7 +63,14 @@ export type Order = {
     to?: string;
     messageId?: string;
     error?: string;
+    /** The customer tapped « Modifier »: call to change the address or the order. */
+    editRequestedAt?: string;
   };
+  /**
+   * WhatsApp messages sent by hand from /admin (button → WhatsApp with the text
+   * ready). One entry per kind: first and last send, number of sends.
+   */
+  contact?: Partial<Record<ContactKind, { firstAt: string; lastAt: string; count: number }>>;
   /** Set when the customer answered the confirmation themselves. */
   confirmation?: { by: 'whatsapp'; result: OrderStatus; at: string };
   /** 'whatsapp' = sale closed in a chat and typed in by hand; absent = website order. */

@@ -11,7 +11,7 @@
 import { Router } from 'express';
 import { store } from '../store/index.js';
 import {
-  REPLIES, STATE_LABEL, sendText, validSignature, verifyToken,
+  REPLIES, STATE_LABEL, authenticWebhook, sendText, verifyToken,
 } from '../lib/whatsapp.js';
 
 export const whatsappRoutes = Router();
@@ -48,7 +48,7 @@ async function onStatus(s) {
 const payloadOf = (m) => m?.button?.payload || m?.interactive?.button_reply?.id || '';
 
 async function onMessage(m) {
-  const match = /^(CONFIRM|CANCEL):([A-Z0-9-]{3,40})$/.exec(payloadOf(m));
+  const match = /^(CONFIRM|CANCEL|EDIT):([A-Z0-9-]{3,40})$/.exec(payloadOf(m));
   if (!match) return; // free text: left for a human to read in WhatsApp
   const [, action, reference] = match;
 
@@ -67,6 +67,19 @@ async function onMessage(m) {
   }
 
   const now = new Date().toISOString();
+
+  // « Modifier » : the order stays new and lands on the call list, flagged so
+  // whoever calls knows the customer wants a change, not a reminder.
+  if (action === 'EDIT') {
+    await store.orders.update(reference, {
+      whatsapp: { ...order.whatsapp, editRequestedAt: now },
+      updatedAt: now,
+    });
+    console.log('[whatsapp] %s : le client veut modifier sa commande', reference);
+    await sendText(m.from, REPLIES.edit[lang](reference));
+    return;
+  }
+
   const next = action === 'CONFIRM' ? 'confirmee' : 'annulee';
   await store.orders.update(reference, {
     status: next,
@@ -80,13 +93,16 @@ async function onMessage(m) {
 }
 
 whatsappRoutes.post('/webhooks/whatsapp', async (req, res) => {
-  if (!validSignature(req.rawBody, req.get('x-hub-signature-256'))) {
+  if (!authenticWebhook(req)) {
     res.sendStatus(401);
     return;
   }
-  res.sendStatus(200); // acknowledge first: Meta times out after a few seconds
+  res.sendStatus(200); // acknowledge first: Meta and 360dialog time out after a few seconds
 
   try {
+    // Coexistence also sends events we don't act on: messages typed in the
+    // phone app (field "smb_message_echoes"), and history / app-state syncs
+    // with no `entry` at all. They are acknowledged above and skipped here.
     for (const entry of req.body?.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const value = change.value ?? {};

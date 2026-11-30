@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import AdminShell from '@/admin/AdminShell';
 import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
-import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
+import { STATUS_LABEL, type AdminProduct, type ContactKind, type Order, type OrderStatus } from '@/admin/types';
+import { followUp, waLinkFor } from '@/admin/waMessages';
 
 export default function OrdersPage() {
   return (
@@ -24,20 +25,11 @@ const badgeClass = (s: OrderStatus) => {
   return 'adm-badge';
 };
 
-/** Hours a "nouvelle" order may wait for a WhatsApp answer before someone calls. */
-const CALL_AFTER_HOURS = 3;
+/** Filters that are not a status: what to do next on new orders (see followUp). */
+const TO_CONFIRM = 'a-confirmer';
 const TO_CALL = 'a-rappeler';
-
-/**
- * A new order needs a phone call when WhatsApp could not do the job: never
- * sent (quote, older order, WhatsApp off), failed, or left unanswered.
- */
-const needsCall = (o: Order) => {
-  if (o.status !== 'nouvelle') return false;
-  const wa = o.whatsapp;
-  if (!wa || wa.status === 'failed' || wa.status === 'disabled') return true;
-  return Date.now() - new Date(wa.at).getTime() > CALL_AFTER_HOURS * 3_600_000;
-};
+const needsCall = (o: Order) => ['call', 'edit'].includes(followUp(o) || '');
+const needsConfirm = (o: Order) => followUp(o) === 'todo';
 
 const WA_LABEL: Record<string, string> = {
   sent: 'WhatsApp envoyé',
@@ -55,17 +47,100 @@ function WhatsAppBadge({ order }: { order: Order }) {
       </div>
     );
   }
-  if (order.status !== 'nouvelle') return null;
+  const shipped = order.contact?.shipping;
+  if (order.status !== 'nouvelle') {
+    return shipped ? <div className="adm-small adm-muted">Livraison annoncée ({dateTime(shipped.lastAt)})</div> : null;
+  }
+  const state = followUp(order);
+  const manual = order.contact?.confirm;
+  const reminded = order.contact?.reminder;
   return (
     <>
-      {order.whatsapp && (
+      {order.whatsapp && order.whatsapp.status !== 'disabled' && (
         <div className={`adm-small ${order.whatsapp.status === 'failed' ? '' : 'adm-muted'}`}>
           {WA_LABEL[order.whatsapp.status] ?? order.whatsapp.status}
         </div>
       )}
-      {needsCall(order) && <span className="adm-badge adm-badge--warn">À rappeler</span>}
+      {manual && (
+        <div className="adm-small adm-muted">
+          Confirmation envoyée {dateTime(manual.lastAt)}
+          {reminded ? ` · relancé ${reminded.count > 1 ? `${reminded.count}×` : ''} ${dateTime(reminded.lastAt)}` : ''}
+        </div>
+      )}
+      {state === 'edit' && (
+        <span className="adm-badge adm-badge--warn" title="Le client a touché « Modifier » sur WhatsApp">
+          Veut modifier — à rappeler
+        </span>
+      )}
+      {state === 'call' && <span className="adm-badge adm-badge--warn">À rappeler</span>}
+      {state === 'todo' && <span className="adm-badge adm-badge--danger">À confirmer</span>}
+      {state === 'waiting' && <div className="adm-small adm-muted">En attente de réponse</div>}
     </>
   );
+}
+
+/**
+ * One-click WhatsApp + status buttons for the order's next step.
+ * The WhatsApp button is a real link (opens the chat with the text ready);
+ * the click also records the send so the call list knows when to call.
+ */
+function QuickActions({
+  order,
+  onContact,
+  onStatus,
+  compact = false,
+}: {
+  order: Order;
+  onContact: (o: Order, kind: ContactKind) => void;
+  onStatus: (o: Order, s: OrderStatus) => void;
+  compact?: boolean;
+}) {
+  const sm = compact ? ' adm-btn--sm' : '';
+  const wa = (kind: ContactKind, label: string, title: string) => {
+    const href = waLinkFor(order, kind);
+    if (!href) return <span className="adm-small adm-muted" title="Numéro non valide pour WhatsApp">N° invalide</span>;
+    return (
+      <a
+        className={`adm-btn${sm} adm-btn--wa`}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        title={title}
+        onClick={() => onContact(order, kind)}
+      >
+        {label}
+      </a>
+    );
+  };
+
+  if (order.status === 'nouvelle') {
+    const sent = Boolean(order.contact?.confirm);
+    return (
+      <span className="adm-quick">
+        {sent
+          ? wa('reminder', compact ? '🔔 Relancer' : '🔔 Relancer sur WhatsApp', 'Message de relance prêt, à envoyer')
+          : wa('confirm', compact ? '📩 Confirmer' : '📩 Demander la confirmation', 'Message de confirmation prêt, à envoyer')}
+        <button type="button" className={`adm-btn${sm}`} title="Le client a confirmé" onClick={() => onStatus(order, 'confirmee')}>
+          ✅{compact ? '' : ' Confirmée'}
+        </button>
+        <button type="button" className={`adm-btn${sm}`} title="Le client annule" onClick={() => onStatus(order, 'annulee')}>
+          ❌{compact ? '' : ' Annulée'}
+        </button>
+      </span>
+    );
+  }
+  if (order.status === 'confirmee' || order.status === 'expediee') {
+    return (
+      <span className="adm-quick">
+        {wa(
+          'shipping',
+          compact ? '🚚 Livraison' : '🚚 Annoncer la livraison',
+          'Prévient le client que la commande arrive, avec le montant exact à préparer',
+        )}
+      </span>
+    );
+  }
+  return null;
 }
 
 /** Where the sale stands with Meta: only shown once something was attempted or is due. */
@@ -243,12 +318,13 @@ function OrdersView() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (status) params.set('status', status === TO_CALL ? 'nouvelle' : status);
+      const followUpFilter = status === TO_CALL ? needsCall : status === TO_CONFIRM ? needsConfirm : null;
+      if (status) params.set('status', followUpFilter ? 'nouvelle' : status);
       if (query.trim()) params.set('q', query.trim());
       const { orders: list } = await api<{ orders: Order[] }>(
         `/api/admin/orders${params.toString() ? `?${params}` : ''}`,
       );
-      setOrders(status === TO_CALL ? list.filter(needsCall) : list);
+      setOrders(followUpFilter ? list.filter(followUpFilter) : list);
       setError('');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Chargement impossible.');
@@ -280,6 +356,20 @@ function OrdersView() {
       setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Modification impossible.');
+    }
+  }
+
+  // The chat opens from the link itself; this only records the send, so a
+  // failure here never blocks the message (the list just stays « À confirmer »).
+  async function recordContact(order: Order, kind: ContactKind) {
+    try {
+      const { order: saved } = await api<{ order: Order }>(
+        `/api/admin/orders/${order.reference}/contact`,
+        { method: 'POST', body: { kind } },
+      );
+      setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
+    } catch (e) {
+      setError(e instanceof ApiError ? `Message ouvert, mais non noté : ${e.message}` : 'Message ouvert, mais non noté.');
     }
   }
 
@@ -352,7 +442,8 @@ function OrdersView() {
             <span>Statut</span>
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">Tous</option>
-              <option value={TO_CALL}>À rappeler (sans réponse WhatsApp)</option>
+              <option value={TO_CONFIRM}>À confirmer (aucun message envoyé)</option>
+              <option value={TO_CALL}>À rappeler (sans réponse depuis 3 h, ou « Modifier »)</option>
               {STATUSES.map((s) => (
                 <option key={s} value={s}>{STATUS_LABEL[s]}</option>
               ))}
@@ -403,6 +494,7 @@ function OrdersView() {
                     open={open === o.reference}
                     onToggle={() => setOpen(open === o.reference ? '' : o.reference)}
                     onStatus={setOrderStatus}
+                    onContact={recordContact}
                     onResend={resendWhatsApp}
                     onMeta={resendMeta}
                     onRemove={removeOrder}
@@ -426,6 +518,7 @@ function Row({
   open,
   onToggle,
   onStatus,
+  onContact,
   onResend,
   onMeta,
   onRemove,
@@ -435,6 +528,7 @@ function Row({
   open: boolean;
   onToggle: () => void;
   onStatus: (o: Order, s: OrderStatus, note?: string) => void;
+  onContact: (o: Order, kind: ContactKind) => void;
   onResend: (o: Order) => void;
   onMeta: (o: Order) => void;
   onRemove: (o: Order) => void;
@@ -471,9 +565,12 @@ function Row({
           <MetaBadge order={order} />
         </td>
         <td className="adm-num">
-          <button type="button" className="adm-btn adm-btn--sm" onClick={onToggle}>
-            {open ? 'Fermer' : 'Détail'}
-          </button>
+          <span className="adm-quick adm-quick--end">
+            <QuickActions order={order} onContact={onContact} onStatus={onStatus} compact />
+            <button type="button" className="adm-btn adm-btn--sm" onClick={onToggle}>
+              {open ? 'Fermer' : 'Détail'}
+            </button>
+          </span>
         </td>
       </tr>
 
@@ -487,10 +584,10 @@ function Row({
                   {order.customer.address}<br />
                   {order.customer.city}<br />
                   {order.customer.email && <>{order.customer.email}<br /></>}
-                  <a href={`https://wa.me/${order.customer.phone.replace(/\D/g, '').replace(/^0/, '212')}`} target="_blank" rel="noreferrer">
-                    Écrire sur WhatsApp
-                  </a>
                 </p>
+                <div style={{ marginTop: '.6rem' }}>
+                  <QuickActions order={order} onContact={onContact} onStatus={onStatus} />
+                </div>
                 {order.customer.notes && (
                   <p className="adm-small" style={{ marginTop: '.6rem' }}>
                     <strong>Note du client :</strong> {order.customer.notes}

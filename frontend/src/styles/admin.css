@@ -127,6 +127,12 @@
 .adm-btn--ghost { background: transparent; border-color: rgba(255, 255, 255, .35); color: #fff; }
 .adm-btn--ghost:hover { background: rgba(255, 255, 255, .12); border-color: #fff; }
 .adm-btn--sm { padding: .25rem .55rem; font-size: .78rem; }
+/* WhatsApp from /admin: a link styled as a button, in WhatsApp green. */
+a.adm-btn { display: inline-block; text-decoration: none; }
+.adm-btn--wa { border-color: #0d7d3e; color: #0d7d3e; }
+.adm-btn--wa:hover { background: #0d7d3e; color: #fff; border-color: #0d7d3e; }
+.adm-quick { display: inline-flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.adm-quick--end { justify-content: flex-end; }
 
 /* --- Forms ---------------------------------------------------------------- */
 .adm-field { display: grid; gap: .3rem; }

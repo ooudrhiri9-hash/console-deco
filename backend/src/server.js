@@ -23,7 +23,7 @@ import { dashboardRoutes } from './routes/dashboard.js';
 import { uploadRoutes, UPLOAD_DIR } from './routes/uploads.js';
 import { publishRoutes } from './routes/publish.js';
 import { whatsappRoutes } from './routes/whatsapp.js';
-import { whatsappEnabled } from './lib/whatsapp.js';
+import { d360, whatsappEnabled, whatsappProvider } from './lib/whatsapp.js';
 import { adminLeadRoutes, leadRoutes } from './routes/leads.js';
 import { capiEnabled } from './lib/capi.js';
 
@@ -134,8 +134,11 @@ connectStore()
         ? `Origines autorisées : ${allowed.join(', ')}`
         : 'Aucune origine déclarée : seuls les appels sans en-tête Origin passeront.');
       console.log(whatsappEnabled()
-        ? 'WhatsApp : confirmation des commandes activée.'
-        : 'WhatsApp : non configuré (WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID vides).');
+        ? `WhatsApp : confirmation des commandes activée (${whatsappProvider()}).`
+        : 'WhatsApp : non configuré (D360_API_KEY, ou WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID, vides).');
+      if (whatsappProvider() === '360dialog' && !d360().webhookSecret) {
+        console.warn('WhatsApp : WHATSAPP_WEBHOOK_SECRET vide — les réponses des clients seront refusées.');
+      }
       console.log(capiEnabled()
         ? 'Meta Conversions API : activée.'
         : 'Meta Conversions API : non configurée (META_CAPI_TOKEN vide).');
