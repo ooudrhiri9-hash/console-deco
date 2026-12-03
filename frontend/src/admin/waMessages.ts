@@ -67,8 +67,14 @@ export function confirmMessage(o: Order): string {
   ].join('\n');
 }
 
-/** Lien wa.me qui ouvre la conversation avec le message prêt ; '' si le numéro est inutilisable. */
+/**
+ * Lien qui ouvre la conversation avec le message prêt ; '' si le numéro est
+ * inutilisable. Pas wa.me : sa redirection vers api.whatsapp.com abîme les
+ * émojis (👋 devient « � »). L'adresse finale, appelée directement, les garde.
+ */
 export function confirmLink(o: Order): string {
   const to = waNumber(o.customer.phone);
-  return to ? `https://wa.me/${to}?text=${encodeURIComponent(confirmMessage(o))}` : '';
+  return to
+    ? `https://api.whatsapp.com/send/?phone=${to}&text=${encodeURIComponent(confirmMessage(o))}&type=phone_number&app_absent=0`
+    : '';
 }
