@@ -517,7 +517,17 @@ function Row({
                         <td>
                           {i.name.fr}
                           <div className="adm-small adm-muted">{i.id}</div>
-                          {i.options?.map((o) => (
+                          {/* Faux cadre : pas de moulure. Les commandes passées avant la
+                              correction portaient quand même une couleur de cadre. */}
+                          {i.options
+                            ?.filter(
+                              (o, _, all) =>
+                                !(
+                                  o.id === 'cadre' &&
+                                  all.some((x) => x.id === 'encadrement' && x.valueId === 'faux-cadre')
+                                ),
+                            )
+                            .map((o) => (
                             <div key={o.id} className="adm-small">
                               {o.name.fr} : <strong>{o.label.fr}</strong>
                               {o.requested && (

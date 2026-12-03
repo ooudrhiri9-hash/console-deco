@@ -16,6 +16,30 @@ export const optionsOf = (product: Product): ProductOption[] =>
 export const hasOptions = (product: Product): boolean => optionsOf(product).length > 0;
 
 /**
+ * Faux cadre ou caisse américaine. Un faux cadre est une toile tendue sur
+ * châssis, sans moulure : la couleur du cadre ne concerne que la caisse
+ * américaine. Choisir une couleur, c'est donc choisir la caisse américaine.
+ * Même règle dans chooseOptions() côté API.
+ */
+export const FRAMING = 'encadrement';
+export const BARE_CANVAS = 'faux-cadre';
+export const FLOATER = 'caisse-americaine';
+
+/** Vrai si la sélection est un faux cadre : pas de couleur de cadre. */
+export function isBareCanvas(product: Product, choice?: OptionChoice): boolean {
+  const framing = optionsOf(product).find((o) => o.id === FRAMING);
+  return Boolean(framing) && pickedValue(framing!, choice).id === BARE_CANVAS;
+}
+
+/** Le choix s'applique-t-il à cette sélection ? Non pour la couleur d'un faux cadre. */
+export const optionApplies = (product: Product, option: ProductOption, choice?: OptionChoice): boolean =>
+  !(option.kind === 'frame' && option.id !== FRAMING && isBareCanvas(product, choice));
+
+/** Les choix qui comptent pour cette sélection. */
+export const activeOptions = (product: Product, choice?: OptionChoice): ProductOption[] =>
+  optionsOf(product).filter((o) => optionApplies(product, o, choice));
+
+/**
  * La sélection de départ : la première valeur de chaque choix.
  *
  * C'est aussi celle que le serveur applique quand rien n'est envoyé, donc la
@@ -35,7 +59,7 @@ export function defaultChoice(product: Product): OptionChoice {
  */
 export function resolveChoice(product: Product, choice?: OptionChoice): OptionChoice {
   const out: OptionChoice = {};
-  for (const option of optionsOf(product)) out[option.id] = pickedValue(option, choice).id;
+  for (const option of activeOptions(product, choice)) out[option.id] = pickedValue(option, choice).id;
   // Des dimensions hors normes survivent au rechargement du panier ; des
   // dimensions illisibles disparaissent, et la pièce revient à ses formats.
   const custom = customSizeOf(choice);
@@ -121,7 +145,7 @@ export function extrasFor(product: Product, choice?: OptionChoice): number {
   const size = sizeOption(product);
   const sizeId = size ? pickedValue(size, choice).id : undefined;
   let total = 0;
-  for (const option of optionsOf(product)) {
+  for (const option of activeOptions(product, choice)) {
     total += valueExtra(option, pickedValue(option, choice), sizeId);
   }
   return total;
@@ -171,7 +195,7 @@ export function choiceLabels(
   return [
     // Des dimensions sur mesure remplacent le format : la pièce n'est plus
     // faite dans une des tailles proposées.
-    ...optionsOf(product)
+    ...activeOptions(product, choice)
       .filter((option) => !(custom && option.kind === 'size'))
       .map((option) => ({
         name: option.name[locale],

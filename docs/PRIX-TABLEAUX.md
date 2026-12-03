@@ -70,8 +70,14 @@ caisse américaine. Les prix ci-dessus restent ceux de la caisse américaine.
 Dans `formats-tableaux.json`, les formats portent les prix faux cadre et la
 caisse américaine un supplément par format (`extraBySize` : +200, +209,
 +290, +219, +400). Faux cadre est la valeur par défaut, la fiche s'ouvre
-donc à 230 DH. Les pastilles de couleur du cadre et la photo encadrée
-restent affichées quel que soit l'encadrement (demande du 05/10/2026).
+donc à 230 DH. Les pastilles de couleur du cadre restent affichées quel que
+soit l'encadrement (demande du 05/10/2026).
+
+Couleur du cadre = caisse américaine (03/12/2026) : un faux cadre n'a pas de
+moulure, donc pas de couleur. Avec faux cadre, aucune pastille n'est cochée et
+la photo n'est pas encadrée ; cliquer une couleur passe l'encadrement en caisse
+américaine. La commande (API `chooseOptions`) ne garde aucune couleur sur un
+faux cadre, et /admin la masque aussi sur les commandes passées avant.
 
 Les deux premières pièces (TBR-001 Bestiaire, TBR-002 Fête au château) sont
 photographiées en carré ; l'atelier les peint au format choisi. La photo

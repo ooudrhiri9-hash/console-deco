@@ -10,7 +10,11 @@ import {
   compareAtFor,
   CUSTOM_SIZE,
   defaultChoice,
+  FLOATER,
+  FRAMING,
   frameOption,
+  isBareCanvas,
+  optionApplies,
   optionsOf,
   packCustomSize,
   parseCustomSize,
@@ -74,13 +78,33 @@ export default function ProductDetail({
       const option = optionsOf(product).find((o) => o.id === k);
       if (option?.values.some((x) => x.id === v)) out[k] = v;
     }
+    // Faux cadre : pas de moulure, donc pas de couleur de cadre dans la commande.
+    for (const option of optionsOf(product)) {
+      if (!optionApplies(product, option, out)) delete out[option.id];
+    }
     if (wanted) out[CUSTOM_SIZE] = packCustomSize(wanted);
     return out;
   }, [product, picked, wanted?.width, wanted?.depth, wanted?.height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (optionId: string, valueId: string) => {
     setCustom(false);
-    setPicked((c) => ({ ...c, [optionId]: valueId }));
+    setPicked((c) => {
+      const next = { ...c, [optionId]: valueId };
+      // Une couleur de cadre choisie sur un faux cadre : c'est une caisse
+      // américaine que le client veut.
+      const option = optionsOf(product).find((o) => o.id === optionId);
+      const framing = optionsOf(product).find((o) => o.id === FRAMING);
+      if (
+        option &&
+        framing?.values.some((v) => v.id === FLOATER) &&
+        option.kind === 'frame' &&
+        option.id !== FRAMING &&
+        isBareCanvas(product, next)
+      ) {
+        next[FRAMING] = FLOATER;
+      }
+      return next;
+    });
   };
 
   const [qty, setQty] = useState(1);
@@ -103,7 +127,8 @@ export default function ProductDetail({
   const frame = frameOption(product);
   const others = optionsOf(product).filter((o) => o !== size && o !== frame);
   const sizeId = size ? pickedValue(size, choice).id : undefined;
-  const frameValue = frame ? pickedValue(frame, choice) : undefined;
+  const frameApplies = frame ? optionApplies(product, frame, choice) : false;
+  const frameValue = frame && frameApplies ? pickedValue(frame, choice) : undefined;
 
   const price = unitPrice(product, choice);
   const was = compareAtFor(product, choice);
@@ -113,7 +138,7 @@ export default function ProductDetail({
 
   // « Prix pour 100 × 100 cm, caisse américaine. » — ce que couvre le montant.
   const priceFor = [size, ...others, frame]
-    .filter((o): o is NonNullable<typeof o> => Boolean(o))
+    .filter((o): o is NonNullable<typeof o> => Boolean(o) && optionApplies(product, o!, choice))
     .map((o) => pickedValue(o, choice).label[locale])
     .join(', ');
 
@@ -156,6 +181,7 @@ export default function ProductDetail({
             choice={choice}
             onChange={pick}
             sizeId={sizeId}
+            unset={frameApplies ? undefined : t.products.frameColourHint}
           />
         )}
       </div>

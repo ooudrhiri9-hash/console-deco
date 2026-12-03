@@ -79,11 +79,17 @@ function chooseOptions(product, requested) {
   const size = usable.find((o) => o.kind === 'size');
   const sizeId = size ? pick(size).value.id : undefined;
 
+  // Faux cadre : toile tendue sans moulure, la couleur du cadre ne concerne
+  // que la caisse américaine. Même règle que optionApplies() côté boutique.
+  const framing = usable.find((o) => o.id === 'encadrement');
+  const bare = framing ? pick(framing).value.id === 'faux-cadre' : false;
+
   const chosen = [];
   let extra = 0;
 
   for (const option of usable) {
     if (custom && option.kind === 'size') continue;
+    if (bare && option.kind === 'frame' && option.id !== 'encadrement') continue;
     const { askedId, value } = pick(option);
     const own = option.kind !== 'size' && sizeId ? value.extraBySize?.[sizeId] : undefined;
     const amount = int(own ?? value.extra, { fallback: 0 });
