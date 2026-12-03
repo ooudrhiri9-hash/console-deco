@@ -5,8 +5,8 @@
  * client avec le texte déjà écrit ; il ne reste qu'à appuyer sur Envoyer.
  * Gratuit, depuis le numéro habituel de la boutique, sans compte API.
  *
- * Français et darija dans le même message ; anglais pour les commandes
- * passées sur /en.
+ * Un message simple, sans émojis : en français, en anglais pour les
+ * commandes passées sur /en.
  */
 import type { Order } from './types';
 
@@ -27,7 +27,7 @@ function items(o: Order, en: boolean) {
     .map((i) => {
       const name = (en ? i.name.en : i.name.fr) || i.name.fr || i.id;
       const opts = (i.options || []).map((x) => (en ? x.label.en : x.label.fr) || x.label.fr).filter(Boolean);
-      return `• ${name}${opts.length ? ` (${opts.join(', ')})` : ''} × ${i.qty}`;
+      return `- ${name}${opts.length ? ` (${opts.join(', ')})` : ''} × ${i.qty}`;
     })
     .join('\n');
 }
@@ -37,33 +37,29 @@ export function confirmMessage(o: Order): string {
   const where = [o.customer.city, o.customer.address].filter(Boolean).join(' — ');
   if (o.locale === 'en') {
     return [
-      `Hello ${name} 👋`,
+      `Hello ${name},`,
       `Thank you for your order ${o.reference} at Maison Déco.`,
       '',
       items(o, true),
       o.quoteOnly || !o.total
-        ? '💵 Price: we will confirm it with you here'
-        : `💵 Total: ${amount(o.total)} DH, cash on delivery`,
-      `📍 ${where}`,
+        ? 'Price: we will confirm it with you here.'
+        : `Total: ${amount(o.total)} DH, cash on delivery.`,
+      `Delivery: ${where}`,
       '',
-      'Could you confirm your order? Reply *YES* to confirm, or tell us what to change.',
+      'Could you confirm your order?',
     ].join('\n');
   }
   return [
-    `Bonjour ${name} 👋`,
+    `Bonjour ${name},`,
     `Merci pour votre commande ${o.reference} chez Maison Déco.`,
     '',
     items(o, false),
     o.quoteOnly || !o.total
-      ? '💵 Prix : nous vous le confirmons ici'
-      : `💵 Total : ${amount(o.total)} DH, à payer à la livraison`,
-    `📍 ${where}`,
+      ? 'Prix : nous vous le confirmons ici.'
+      : `Total : ${amount(o.total)} DH, à payer à la livraison.`,
+    `Livraison : ${where}`,
     '',
-    'Pouvez-vous confirmer votre commande ? Répondez *OUI* pour confirmer, ou dites-nous ce qu’il faut changer.',
-    '',
-    `السلام ${name} 👋`,
-    'شكرا على الطلبية ديالك عند Maison Déco.',
-    'عافاك جاوبنا بـ *نعم* باش نأكدو الطلبية ونصيفطوها ليك، ولا قول لينا شنو بغيتي تبدل.',
+    'Pouvez-vous nous confirmer votre commande ?',
   ].join('\n');
 }
 
