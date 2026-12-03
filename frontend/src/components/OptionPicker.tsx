@@ -34,10 +34,9 @@ function Legend({
   choice,
   locale,
   custom = false,
-  unset,
-}: Pick<PickerProps, 'option' | 'choice' | 'locale'> & { custom?: boolean; unset?: string }) {
+}: Pick<PickerProps, 'option' | 'choice' | 'locale'> & { custom?: boolean }) {
   const current = option.values.find((v) => v.id === choice[option.id]) || option.values[0];
-  const label = custom ? getDict(locale).products.customSize : unset ?? current.label[locale];
+  const label = custom ? getDict(locale).products.customSize : current.label[locale];
   return (
     <legend className="option__name">
       {option.name[locale]}
@@ -92,8 +91,7 @@ export function SizePicker({
  * Les cadres, en pastilles de leur teinte. Le supplément affiché est celui du
  * format choisi : c'est le seul qui compte à ce moment-là.
  *
- * `unset` : aucune couleur ne s'applique (faux cadre). Aucune pastille n'est
- * cochée et la légende dit pourquoi ; en cliquer une passe en caisse américaine.
+ * Affiché seulement avec la caisse américaine (voir ProductDetail).
  */
 export function FramePicker({
   product,
@@ -102,12 +100,11 @@ export function FramePicker({
   choice,
   onChange,
   sizeId,
-  unset,
-}: PickerProps & { sizeId?: string; unset?: string }) {
+}: PickerProps & { sizeId?: string }) {
   const showExtras = product.price > 0;
   return (
     <fieldset className="option option--frames">
-      <Legend option={option} choice={choice} locale={locale} unset={unset} />
+      <Legend option={option} choice={choice} locale={locale} />
       <div className="option__values">
         {option.values.map((value) => {
           const id = `opt-${option.id}-${value.id}`;

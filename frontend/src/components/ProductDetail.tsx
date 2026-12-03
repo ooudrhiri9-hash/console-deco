@@ -10,10 +10,7 @@ import {
   compareAtFor,
   CUSTOM_SIZE,
   defaultChoice,
-  FLOATER,
-  FRAMING,
   frameOption,
-  isBareCanvas,
   optionApplies,
   optionsOf,
   packCustomSize,
@@ -88,23 +85,7 @@ export default function ProductDetail({
 
   const pick = (optionId: string, valueId: string) => {
     setCustom(false);
-    setPicked((c) => {
-      const next = { ...c, [optionId]: valueId };
-      // Une couleur de cadre choisie sur un faux cadre : c'est une caisse
-      // américaine que le client veut.
-      const option = optionsOf(product).find((o) => o.id === optionId);
-      const framing = optionsOf(product).find((o) => o.id === FRAMING);
-      if (
-        option &&
-        framing?.values.some((v) => v.id === FLOATER) &&
-        option.kind === 'frame' &&
-        option.id !== FRAMING &&
-        isBareCanvas(product, next)
-      ) {
-        next[FRAMING] = FLOATER;
-      }
-      return next;
-    });
+    setPicked((c) => ({ ...c, [optionId]: valueId }));
   };
 
   const [qty, setQty] = useState(1);
@@ -173,7 +154,9 @@ export default function ProductDetail({
     <div className="product">
       <div className="product__media">
         <ProductGallery product={product} locale={locale} frame={frameValue?.swatch} />
-        {frame && !removed && (
+        {/* Les couleurs ne s'affichent qu'avec la caisse américaine : un faux
+            cadre n'a pas de moulure. */}
+        {frame && frameApplies && !removed && (
           <FramePicker
             product={product}
             option={frame}
@@ -181,7 +164,6 @@ export default function ProductDetail({
             choice={choice}
             onChange={pick}
             sizeId={sizeId}
-            unset={frameApplies ? undefined : t.products.frameColourHint}
           />
         )}
       </div>

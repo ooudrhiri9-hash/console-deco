@@ -70,13 +70,13 @@ caisse américaine. Les prix ci-dessus restent ceux de la caisse américaine.
 Dans `formats-tableaux.json`, les formats portent les prix faux cadre et la
 caisse américaine un supplément par format (`extraBySize` : +200, +209,
 +290, +219, +400). Faux cadre est la valeur par défaut, la fiche s'ouvre
-donc à 230 DH. Les pastilles de couleur du cadre restent affichées quel que
-soit l'encadrement (demande du 05/10/2026).
+donc à 230 DH.
 
-Couleur du cadre = caisse américaine (03/12/2026) : un faux cadre n'a pas de
-moulure, donc pas de couleur. Avec faux cadre, aucune pastille n'est cochée et
-la photo n'est pas encadrée ; cliquer une couleur passe l'encadrement en caisse
-américaine. La commande (API `chooseOptions`) ne garde aucune couleur sur un
+Couleur du cadre = caisse américaine (03/12/2026, remplace la demande du
+05/10/2026 de toujours afficher les pastilles) : un faux cadre n'a pas de
+moulure, donc pas de couleur. Les pastilles de couleur n'apparaissent que
+quand la caisse américaine est choisie ; avec faux cadre, ni pastilles ni
+photo encadrée. La commande (API `chooseOptions`) ne garde aucune couleur sur un
 faux cadre. Sur les commandes passées avant, /admin garde la couleur et
 signale « faux cadre + couleur : vérifier avec le client ».
 
