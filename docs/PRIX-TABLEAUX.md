@@ -77,7 +77,8 @@ Couleur du cadre = caisse américaine (03/12/2026) : un faux cadre n'a pas de
 moulure, donc pas de couleur. Avec faux cadre, aucune pastille n'est cochée et
 la photo n'est pas encadrée ; cliquer une couleur passe l'encadrement en caisse
 américaine. La commande (API `chooseOptions`) ne garde aucune couleur sur un
-faux cadre, et /admin la masque aussi sur les commandes passées avant.
+faux cadre. Sur les commandes passées avant, /admin garde la couleur et
+signale « faux cadre + couleur : vérifier avec le client ».
 
 Les deux premières pièces (TBR-001 Bestiaire, TBR-002 Fête au château) sont
 photographiées en carré ; l'atelier les peint au format choisi. La photo

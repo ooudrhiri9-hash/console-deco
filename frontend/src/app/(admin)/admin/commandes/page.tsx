@@ -517,17 +517,7 @@ function Row({
                         <td>
                           {i.name.fr}
                           <div className="adm-small adm-muted">{i.id}</div>
-                          {/* Faux cadre : pas de moulure. Les commandes passées avant la
-                              correction portaient quand même une couleur de cadre. */}
-                          {i.options
-                            ?.filter(
-                              (o, _, all) =>
-                                !(
-                                  o.id === 'cadre' &&
-                                  all.some((x) => x.id === 'encadrement' && x.valueId === 'faux-cadre')
-                                ),
-                            )
-                            .map((o) => (
+                          {i.options?.map((o, _, all) => (
                             <div key={o.id} className="adm-small">
                               {o.name.fr} : <strong>{o.label.fr}</strong>
                               {o.requested && (
@@ -535,6 +525,16 @@ function Row({
                                   demandé : {o.requested}
                                 </span>
                               )}
+                              {/* Avant le 03/12/2026, la fiche enregistrait une couleur de
+                                  cadre même sur un faux cadre (qui n'a pas de moulure).
+                                  Un client qui a choisi une couleur voulait sans doute la
+                                  caisse américaine : on garde la couleur et on le signale. */}
+                              {o.id === 'cadre' &&
+                                all.some((x) => x.id === 'encadrement' && x.valueId === 'faux-cadre') && (
+                                  <span className="adm-badge adm-badge--warn">
+                                    faux cadre + couleur : vérifier avec le client
+                                  </span>
+                                )}
                             </div>
                           ))}
                           {i.quotedPrice !== undefined && (
