@@ -31,9 +31,11 @@ const config = () => {
     graph: env('WHATSAPP_GRAPH_URL', 'https://graph.facebook.com'),
     token: env('WHATSAPP_TOKEN'),
     phoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID'),
+    // WhatsApp Business Account ID: only the setup script needs it (templates, webhook subscription).
+    wabaId: env('WHATSAPP_BUSINESS_ACCOUNT_ID'),
     appSecret: env('WHATSAPP_APP_SECRET'),
     verifyToken: env('WHATSAPP_VERIFY_TOKEN'),
-    version: env('WHATSAPP_API_VERSION', 'v21.0'),
+    version: env('WHATSAPP_API_VERSION', 'v23.0'),
     d360Key,
     d360Url: env('D360_BASE_URL', 'https://waba-v2.360dialog.io').replace(/\/+$/, ''),
     webhookSecret: env('WHATSAPP_WEBHOOK_SECRET'),
@@ -56,6 +58,35 @@ export const verifyToken = () => config().verifyToken;
 export const d360 = () => {
   const c = config();
   return { url: c.d360Url, key: c.d360Key, webhookSecret: c.webhookSecret };
+};
+
+/**
+ * Where the setup script sends its calls, for either provider. Meta needs the
+ * business account (WABA) ID for templates; 360dialog knows it from the key.
+ */
+export const cloudApi = () => {
+  const c = config();
+  if (c.provider === '360dialog') {
+    return {
+      provider: c.provider,
+      ready: Boolean(c.d360Key),
+      headers: { 'D360-API-KEY': c.d360Key },
+      messages: `${c.d360Url}/messages`,
+      templates: c.d360Key ? `${c.d360Url}/message_templates` : '',
+    };
+  }
+  const base = `${c.graph}/${c.version}`;
+  return {
+    provider: c.provider,
+    ready: Boolean(c.token && c.phoneNumberId),
+    headers: { Authorization: `Bearer ${c.token}` },
+    messages: `${base}/${c.phoneNumberId}/messages`,
+    templates: c.wabaId ? `${base}/${c.wabaId}/message_templates` : '',
+    subscribedApps: c.wabaId ? `${base}/${c.wabaId}/subscribed_apps` : '',
+    phone: `${base}/${c.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,code_verification_status,name_status`,
+    verifyToken: c.verifyToken,
+    appSecret: c.appSecret,
+  };
 };
 
 /** Name of the header 360dialog sends back on every webhook call. */

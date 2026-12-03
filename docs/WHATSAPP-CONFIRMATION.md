@@ -22,7 +22,7 @@ When a customer places an order, the API sends them a WhatsApp message (template
 | | **360dialog (recommended)** | **Meta direct** |
 |---|---|---|
 | Keeps +212 665-202495 in the WhatsApp Business app on the phone | ✅ ("coexistence") | ❌ the number becomes API-only |
-| Server variables | `D360_API_KEY`, `WHATSAPP_WEBHOOK_SECRET` | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` |
+| Server variables | `D360_API_KEY`, `WHATSAPP_WEBHOOK_SECRET` | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` |
 | Cost | 360dialog monthly fee + Meta message price | Meta message price only |
 
 The code chooses 360dialog as soon as `D360_API_KEY` is set (or force it with `WHATSAPP_PROVIDER=360dialog|meta`).
@@ -74,29 +74,30 @@ The steps below are for this route. For 360dialog, follow the section above inst
 2. **Developer app**: developers.facebook.com → *Create app* → type *Business* → add the **WhatsApp** product.
 3. **Phone number**: *WhatsApp → API Setup → Add phone number*.
    ⚠ This number can no longer be used in the regular WhatsApp app on a phone. Use a new SIM, or move the current number knowing the client will then reply from WhatsApp Business Manager / a third-party inbox.
-   Copy the **Phone number ID**, which goes in `WHATSAPP_PHONE_NUMBER_ID`.
+   Copy the **Phone number ID** (`WHATSAPP_PHONE_NUMBER_ID`) and the **WhatsApp Business Account ID** (`WHATSAPP_BUSINESS_ACCOUNT_ID`), both shown on API Setup.
+   Add a **payment method** in WhatsApp Manager: business-initiated messages are billed.
 4. **Permanent token**: *Business settings → System users → Add* (Admin) → *Generate token* for the app, permissions `whatsapp_business_messaging` + `whatsapp_business_management`, expiry **never**. This goes in `WHATSAPP_TOKEN`.
    (The temporary token shown on API Setup expires after 24 h. Use it for testing only.)
 5. **App secret**: *App settings → Basic → App secret*, which goes in `WHATSAPP_APP_SECRET`.
-6. **Message template**: *WhatsApp Manager → Message templates → Create*
-   - Category: **Utility**
-   - Name: `confirmation_commande_v2`
-   - Language: **French**
-   - Body: copy `TEMPLATE_BODY` from `backend/scripts/whatsapp-setup.mjs` (French + darija, variables
-     {{1}} first name · {{2}} reference · {{3}} products · {{4}} total · {{5}} address).
-     Sample values: `Sara`, `CMD-8F3K2Q`, `Tableau Visages × 1`, `1 250`, `Casablanca — 12 rue des Fleurs, 3e étage`
-   - Buttons, in this order: **Quick reply** `Confirmer / تأكيد`, `Annuler / إلغاء`, `Modifier / تعديل` (button 0 = confirm, 1 = cancel, 2 = change).
-   - Optional: add an **English** translation of the same template, then set `WHATSAPP_TEMPLATE_LANGS=fr,en` so /en customers receive it in English.
-7. **Webhook**: *WhatsApp → Configuration → Webhook*
+6. **Webhook URL** (in the app dashboard, *WhatsApp → Configuration → Webhook*), once the server variables below are set and the API restarted:
    - Callback URL: `https://maisondeco.ma/api/webhooks/whatsapp`
-   - Verify token: any random string, which also goes in `WHATSAPP_VERIFY_TOKEN`
-   - Click **Verify and save** (the API must already be running with that variable), then subscribe to the **messages** field.
+   - Verify token: the value of `WHATSAPP_VERIFY_TOKEN`
+   - Click **Verify and save**, then subscribe to the **messages** field.
+7. **Script** (from `/srv/maisondeco/backend`): subscribes the app to the number, submits the template, checks it, sends a test.
+   ```
+   node scripts/whatsapp-setup.mjs webhook
+   node scripts/whatsapp-setup.mjs template
+   node scripts/whatsapp-setup.mjs status      # wait for APPROVED
+   node scripts/whatsapp-setup.mjs test 06XXXXXXXX
+   ```
+   The template (category Utility, French + darija, three quick-reply buttons) is defined in `TEMPLATE_BODY` of that script. Optional: add an **English** translation in WhatsApp Manager, then set `WHATSAPP_TEMPLATE_LANGS=fr,en`.
 
 ## Server variables (`/srv/maisondeco/backend/.env`)
 
 ```
 WHATSAPP_TOKEN=EAAG...
 WHATSAPP_PHONE_NUMBER_ID=1234567890
+WHATSAPP_BUSINESS_ACCOUNT_ID=9876543210
 WHATSAPP_APP_SECRET=abcdef...
 WHATSAPP_VERIFY_TOKEN=some-long-random-string
 WHATSAPP_TEMPLATE_CONFIRM=confirmation_commande_v2
