@@ -5,6 +5,29 @@ import AdminShell from '@/admin/AdminShell';
 import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
 import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
+import { confirmLink } from '@/admin/waMessages';
+
+/**
+ * Ouvre WhatsApp sur la conversation du client, le message de confirmation
+ * déjà écrit : il ne reste qu'à appuyer sur Envoyer.
+ */
+function WhatsAppConfirm({ order, compact = false }: { order: Order; compact?: boolean }) {
+  const href = confirmLink(order);
+  if (!href) {
+    return <span className="adm-small adm-muted" title="Numéro non valide pour WhatsApp">N° invalide</span>;
+  }
+  return (
+    <a
+      className={`adm-btn${compact ? ' adm-btn--sm' : ''} adm-btn--wa`}
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      title="Ouvre WhatsApp avec le message de confirmation prêt à envoyer"
+    >
+      {compact ? 'WhatsApp' : 'Confirmer sur WhatsApp'}
+    </a>
+  );
+}
 
 export default function OrdersPage() {
   return (
@@ -471,9 +494,12 @@ function Row({
           <MetaBadge order={order} />
         </td>
         <td className="adm-num">
-          <button type="button" className="adm-btn adm-btn--sm" onClick={onToggle}>
-            {open ? 'Fermer' : 'Détail'}
-          </button>
+          <span className="adm-quick adm-quick--end">
+            {order.status === 'nouvelle' && <WhatsAppConfirm order={order} compact />}
+            <button type="button" className="adm-btn adm-btn--sm" onClick={onToggle}>
+              {open ? 'Fermer' : 'Détail'}
+            </button>
+          </span>
         </td>
       </tr>
 
@@ -491,6 +517,11 @@ function Row({
                     Écrire sur WhatsApp
                   </a>
                 </p>
+                {order.status === 'nouvelle' && (
+                  <p>
+                    <WhatsAppConfirm order={order} />
+                  </p>
+                )}
                 {order.customer.notes && (
                   <p className="adm-small" style={{ marginTop: '.6rem' }}>
                     <strong>Note du client :</strong> {order.customer.notes}
