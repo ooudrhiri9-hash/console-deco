@@ -123,7 +123,7 @@ export async function sendEvent(event) {
         status: 'failed',
         at,
         eventId: event.event_id,
-        error: data?.error?.error_user_msg || data?.error?.message || `HTTP ${res.status}`,
+        error: redact(data?.error?.error_user_msg || data?.error?.message || `HTTP ${res.status}`, c.token),
       };
     }
     return {
@@ -134,6 +134,17 @@ export async function sendEvent(event) {
       ...(c.testCode ? { test: true } : {}),
     };
   } catch (e) {
-    return { status: 'failed', at, eventId: event.event_id, error: e.name === 'TimeoutError' ? 'Délai dépassé' : e.message };
+    return { status: 'failed', at, eventId: event.event_id, error: e.name === 'TimeoutError' ? 'Délai dépassé' : redact(e.message, c.token) };
   }
+}
+
+/**
+ * Meta echoes a bad token back in its error message ("Malformed access token
+ * EAA..."). Errors are stored on orders and shown in /admin, so strip any
+ * token from them.
+ */
+function redact(message, token) {
+  let m = String(message ?? '');
+  if (token) m = m.split(token).join('[token]');
+  return m.replace(/EAA[A-Za-z0-9]{20,}/g, '[token]');
 }

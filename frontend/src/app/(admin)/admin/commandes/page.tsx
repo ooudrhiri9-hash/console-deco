@@ -106,6 +106,17 @@ function MetaBadge({ order }: { order: Order }) {
   return null;
 }
 
+/** Meta accepts website events up to 7 days old (same rule as the server). */
+const META_MAX_AGE_MS = 7 * 24 * 3600 * 1000 - 60_000;
+
+/** Whether the « Envoyer la vente à Meta » button applies to this order. */
+function canSendToMeta(order: Order) {
+  if (order.capi?.purchase?.status === 'sent') return false;
+  if (order.channel === 'whatsapp') return order.status === 'livree';
+  return order.status !== 'annulee' && !order.quoteOnly && order.total > 0 &&
+    Date.now() - new Date(order.createdAt).getTime() < META_MAX_AGE_MS;
+}
+
 type LeadInfo = { ref: string; channel: string; createdAt: string; fromMetaAd: boolean };
 
 const EMPTY_SALE = {
@@ -626,7 +637,7 @@ function Row({
                   {order.whatsapp ? 'Renvoyer la confirmation WhatsApp' : 'Envoyer la confirmation WhatsApp'}
                 </button>
               )}
-              {order.channel === 'whatsapp' && order.status === 'livree' && order.capi?.purchase?.status !== 'sent' && (
+              {canSendToMeta(order) && (
                 <button
                   type="button"
                   className="adm-btn"

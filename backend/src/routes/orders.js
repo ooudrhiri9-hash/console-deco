@@ -164,13 +164,35 @@ adminOrderRoutes.post('/orders/whatsapp', requireAdmin, async (req, res) => {
   }
 });
 
-/** Admin: retry sending a delivered WhatsApp sale to Meta after a failure. */
+/** Meta accepts website events up to 7 days after they happened. */
+const META_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+
+/**
+ * A website order that never reached Meta from the server (tracking was off,
+ * or the call failed) can be sent again while Meta still accepts it. Same
+ * event_id as the browser pixel, so Meta keeps a single purchase.
+ */
+const canResendWebsiteSale = (order) =>
+  order.channel !== 'whatsapp' &&
+  order.status !== 'annulee' &&
+  !order.quoteOnly &&
+  order.total > 0 &&
+  order.capi?.purchase?.status !== 'sent' &&
+  Date.now() - new Date(order.createdAt).getTime() < META_MAX_AGE_MS - 60_000;
+
+/** Admin: send a sale to Meta that the server could not send at the time. */
 adminOrderRoutes.post('/orders/:reference/meta', requireAdmin, async (req, res) => {
   try {
     const order = await store.orders.get(req.params.reference);
     if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
+    if (canResendWebsiteSale(order)) {
+      const updated = await sendPurchase(order, { source: 'website', eventTime: order.createdAt });
+      return void res.json({ ok: updated?.capi?.purchase?.status === 'sent', order: updated || order });
+    }
     if (!shouldReportChatSale(order)) {
-      return void res.status(400).json({ error: 'Seule une vente WhatsApp livrée et pas encore envoyée peut partir chez Meta.' });
+      return void res.status(400).json({
+        error: 'Seule une vente WhatsApp livrée, ou une commande du site de moins de 7 jours, pas encore envoyée, peut partir chez Meta.',
+      });
     }
     const updated = await sendPurchase(order, { source: 'chat', eventTime: new Date() });
     res.json({ ok: updated?.capi?.purchase?.status === 'sent', order: updated || order });
