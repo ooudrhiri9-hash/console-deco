@@ -100,3 +100,46 @@ test('faux cadre: no frame colour on the label (orders placed before 2026-12-03)
     options: [opt('dimensions', '120 × 80 cm'), opt('encadrement', 'Faux cadre', { valueId: 'faux-cadre' }), opt('cadre', 'Doré', { valueId: 'dore' })] }] };
   assert.equal(productNature(order), 'L’Herbier des pierres 120×80 cm, Faux cadre');
 });
+
+/* ---------- City suggestion for the admin's Forcelog box ---------- */
+import { suggestCity } from '../src/lib/forcelog.js';
+
+const CITIES = ['Marrakech', 'Rabat', 'RABAT', 'Temara', 'Mohammedia', 'El Jadida', 'Sale El Jadida', 'Tan Tan',
+  'Agadir', 'Bouskoura', 'Azemmour', 'Casablanca - Maarif', 'Casablanca - Sidi Bernoussi', 'Casablanca - Les Hopitaux',
+  'Casablanca - Route d Azemmour', 'Casablanca - Derb Omar', 'Autre Quartier - Casablanca',
+  'Damane Cash Dar Bouazza Rahma Diar Annawre'].map((name, k) => ({ code: `C${k}`, name }));
+const guess = async (city, address = '') => (await suggestCity({ city, address }, CITIES))?.name ?? null;
+
+test('suggest: exact city, first spelling when Forcelog lists it twice', async () => {
+  assert.equal(await guess('marrakech'), 'Marrakech');
+  assert.equal(await guess('Rabat', 'Agdal'), 'Rabat');
+});
+
+test('suggest: typos and spacing', async () => {
+  assert.equal(await guess('Mihammedia'), 'Mohammedia');
+  assert.equal(await guess('Temera'), 'Temara');
+  assert.equal(await guess('Eljadida'), 'El Jadida');
+  assert.equal(await guess('Tantan'), 'Tan Tan');
+});
+
+test('suggest: Casablanca quartier from a distinctive word of the address', async () => {
+  assert.equal(await guess('Casablanca', 'Res naoual bd el qods bernoussi'), 'Casablanca - Sidi Bernoussi');
+  assert.equal(await guess('Casa', 'Rue Hopitaux'), 'Casablanca - Les Hopitaux');
+  assert.equal(await guess('Casa', 'Maarif'), 'Casablanca - Maarif');
+  // « omar » alone is too short to stand for Derb Omar (avenue Omar Ibn Khattab…).
+  assert.equal(await guess('Casablanca', 'avenue Omar ibn khattab'), 'Autre Quartier - Casablanca');
+});
+
+test('suggest: towns around Casablanca and Dar Bouazza', async () => {
+  assert.equal(await guess('CASA', 'Zenith Hills, Victoria Bouskoura'), 'Bouskoura');
+  assert.equal(await guess('Casablanca, bouskoura', 'villa 2'), 'Bouskoura');
+  assert.equal(await guess('Dar Bouazza', 'Lotissement palm hills'), 'Casablanca - Route d Azemmour');
+  assert.equal(await guess('Casablanca', 'Ocean bay Residence Darbouazza'), 'Casablanca - Route d Azemmour');
+});
+
+test('suggest: city written in the address or the city box', async () => {
+  assert.equal(await guess('Residence les cedres imm3 ouled mtaa temara'), 'Temara');
+  assert.equal(await guess('Wl Agadir', 'Tikiouine'), 'Agadir');
+  assert.equal(await guess('Maarif'), 'Casablanca - Maarif');
+  assert.equal(await guess('Ville inconnue', 'rue 1'), null);
+});

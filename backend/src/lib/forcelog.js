@@ -272,34 +272,114 @@ export async function resolveCity(input) {
   return list.find((c) => norm(c.code) === n) || list.find((c) => norm(c.name) === n) || null;
 }
 
+/** Edit distance, for typos in a typed city (« Mihammedia », « Temera »). */
+function distance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const keep = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = keep;
+    }
+  }
+  return row[b.length];
+}
+
+const compact = (v) => norm(v).replace(/ /g, '');
+const hasWords = (text, words) => ` ${text} `.includes(` ${words} `);
+
+/** Typed spellings Forcelog does not know, mapped to its own name. */
+const ALIAS = {
+  casa: 'casablanca', 'dar el beida': 'casablanca', fez: 'fes', tangier: 'tanger',
+  // Forcelog has no « Dar Bouazza » (only Damane Cash points): its zone is the
+  // Route d'Azemmour quartier of Casablanca.
+  'dar bouazza': 'casablanca - route d azemmour', darbouazza: 'casablanca - route d azemmour',
+};
+/** Towns next to Casablanca that Forcelog lists as cities of their own. */
+const CASA_TOWNS = ['bouskoura', 'nouaceur', 'mohammedia', 'dar bouazza', 'darbouazza', 'tit mellil', 'mediouna', 'ain harrouda'];
+/** Words too common to identify a quartier on their own. */
+const GENERIC = new Set(['sidi', 'hay', 'derb', 'el', 'al', 'd', 'de', 'des', 'du', 'la', 'le', 'les', 'route', 'val', 'ain', 'bab', 'ben', 'ibn', 'oulad', 'ouled']);
+
 /**
- * Best guess for an order: the exact city; for a city split in quartiers
- * (« Casablanca - Maarif »), the quartier named in the address, else
- * « Autre Quartier - <ville> ».
+ * Best guess for an order (pre-fills the admin's Forcelog city box; the admin
+ * still checks it):
+ * 1. the typed city, exactly, as an alias, or with a typo (« Temera »);
+ * 2. a city split in quartiers (Casablanca): the quartier named in the
+ *    address — a distinctive word is enough (« bernoussi », « hopitaux ») —,
+ *    else a neighbouring town Forcelog lists apart (Bouskoura…), else
+ *    « Autre Quartier - <ville> »;
+ * 3. a quartier typed as the city (« Maarif »);
+ * 4. else a Forcelog city written in the city box or the address
+ *    (« … ouled mtaa temara », « WL Agadir »).
  */
-export async function suggestCity(customer = {}) {
-  const list = await forcelogCities();
-  const ALIAS = { casa: 'casablanca', 'dar el beida': 'casablanca', 'dar bouazza': 'dar bouazza', fez: 'fes', tangier: 'tanger', 'sale el jadida': 'sale el jadida' };
+export async function suggestCity(customer = {}, list) {
+  const cities = list || await forcelogCities();
+  // First spelling wins: Forcelog lists some cities twice (« Rabat » RBT, « RABAT » RBTVIL).
+  const byNorm = new Map();
+  const byCompact = new Map();
+  for (const c of cities) {
+    if (!byNorm.has(norm(c.name))) byNorm.set(norm(c.name), c);
+    if (!byCompact.has(compact(c.name))) byCompact.set(compact(c.name), c);
+  }
+  const tops = cities.filter((c) => !/ - /.test(c.name) && !/damane/i.test(c.name));
+  const text = norm(`${customer.address} ${customer.city}`);
   const typed = norm(customer.city);
-  const city = ALIAS[typed] || typed;
-  const text = ` ${norm(`${customer.address} ${customer.city}`)} `;
-  if (!city) return null;
-  const exact = list.find((c) => norm(c.name) === city);
-  const quarters = list.filter((c) => norm(c.name).startsWith(`${city} `));
+  if (!typed && !text) return null;
+
+  // 1. The typed city.
+  let city = norm(ALIAS[typed] || ALIAS[compact(customer.city)] || typed);
+  if (byNorm.has(city) && !/ - /.test(byNorm.get(city).name)) return byNorm.get(city);
+  if (byNorm.has(city)) return byNorm.get(city); // alias to a quartier
+  if (byCompact.has(compact(city))) return byCompact.get(compact(city));
+  if (city.length >= 5) {
+    const close = tops
+      .map((c) => ({ c, d: distance(compact(city), compact(c.name)) }))
+      .filter(({ d }) => d <= (city.length >= 8 ? 2 : 1))
+      .sort((a, b) => a.d - b.d)[0];
+    if (close) city = norm(close.c.name);
+  }
+  if (!cities.some((c) => norm(c.name) === city || norm(c.name).startsWith(`${city} `))) {
+    // The city box holds something else (« Casablanca, bouskoura »): its first known city.
+    const first = tops.map((c) => norm(c.name)).filter((n) => n.length >= 4 && hasWords(typed, n))
+      .sort((a, b) => typed.indexOf(a) - typed.indexOf(b))[0];
+    if (first) city = ALIAS[first] && !ALIAS[first].includes(' - ') ? ALIAS[first] : first;
+  }
+
+  // 2. A city split in quartiers.
+  const quarters = cities.filter((c) => norm(c.name).startsWith(`${city} `) && / - /.test(c.name));
   if (quarters.length) {
     const hit = quarters
-      .map((c) => ({ c, q: norm(c.name).slice(city.length).trim() }))
-      .filter(({ q }) => q && text.includes(` ${q} `))
-      .sort((a, b) => b.q.length - a.q.length)[0];
-    if (hit) return hit.c;
-    // « Casablanca - Maarif » typed as the city itself
+      .map((c) => {
+        const q = norm(c.name).slice(city.length).trim();
+        const words = q.split(' ').filter((w) => w.length >= 5 && !GENERIC.has(w));
+        const full = hasWords(text, q);
+        const partial = words.length > 0 && words.every((w) => hasWords(text, w));
+        return { c, score: full ? 2 + q.length / 100 : partial ? 1 + q.length / 100 : 0 };
+      })
+      .filter((h) => h.score > 0)
+      .sort((a, b) => b.score - a.score)[0];
+    if (hit && !/autre quartier/i.test(hit.c.name)) return hit.c;
+    if (city === 'casablanca') {
+      const town = CASA_TOWNS.find((t) => hasWords(text, t));
+      if (town) return byNorm.get(norm(ALIAS[town] || town)) || byNorm.get(`autre quartier ${city}`) || null;
+    }
+    return byNorm.get(`autre quartier ${city}`) || byNorm.get(city) || null;
   }
-  const quarterAsCity = list.find((c) => norm(c.name).endsWith(` ${city}`) && /^.+ - /.test(c.name)
-    && !/autre quartier/i.test(c.name) && !/damane/i.test(c.name));
-  if (exact) return exact;
-  const other = list.find((c) => norm(c.name) === `autre quartier ${city}`);
-  if (other) return other;
-  return quarterAsCity || null;
+  if (byNorm.has(city)) return byNorm.get(city);
+
+  // 3. A quartier typed as the city (« Maarif » → « Casablanca - Maarif »).
+  const asQuarter = cities.find((c) => / - /.test(c.name) && !/autre quartier|damane/i.test(c.name)
+    && typed && norm(c.name).endsWith(` ${typed}`));
+  if (asQuarter) return asQuarter;
+
+  // 4. A Forcelog city named somewhere in the city box or the address.
+  const named = tops
+    .filter((c) => norm(c.name).length >= 4 && hasWords(text, norm(c.name)))
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  if (named) return named;
+  return null;
 }
 
 /** HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. */
