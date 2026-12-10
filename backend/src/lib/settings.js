@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   phoneHref: '+212665202495',
   whatsapp: '212665202495',
   email: 'contact@maisondeco.ma',
+  // Adresse où Forcelog vient chercher les colis (« Demander un ramassage »).
+  // Jamais publique : retirée du catalogue (publicSettings), lue par /admin.
+  pickup: { city: '', address: '', phone: '' },
   address: {
     street: '',
     city: 'Casablanca',
@@ -63,6 +66,11 @@ export function normaliseSettings(body = {}, base = DEFAULT_SETTINGS) {
     phoneHref: `+${phoneDigits(m.phone || m.phoneHref)}`,
     whatsapp: phoneDigits(m.whatsapp),
     email: clean(m.email, 120),
+    pickup: {
+      city: clean(m.pickup?.city, 50),
+      address: clean(m.pickup?.address, 100),
+      phone: clean(m.pickup?.phone, 20),
+    },
     address: {
       street: clean(address.street, 160),
       city: clean(address.city, 80),
@@ -84,6 +92,12 @@ export function normaliseSettings(body = {}, base = DEFAULT_SETTINGS) {
     shippingFlatRate: int(m.shippingFlatRate, { min: 0, max: 100_000, fallback: 0 }),
     announcement: localized(m.announcement, { max: 200 }),
   };
+}
+
+/** Settings safe to publish: without the private pickup address. */
+export function publicSettings(settings) {
+  const { pickup: _private, ...rest } = settings || {};
+  return rest;
 }
 
 /** Stored settings, with every missing key filled in from the defaults above. */

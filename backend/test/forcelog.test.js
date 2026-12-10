@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deliveryAddress, labelText, parcelFields, productNature } from '../src/lib/forcelog.js';
+import { deliveryAddress, labelText, parcelFields, pickupFields, productNature } from '../src/lib/forcelog.js';
 
 test('address alone when there are no notes', () => {
   assert.equal(deliveryAddress({ address: 'Rue 12, Maarif', city: 'Casa' }), 'Rue 12, Maarif');
@@ -61,10 +61,18 @@ test('product nature: several items fall back to name + size, then names, max 10
   assert.ok(many.length <= 100 && !many.includes('cm'), many);
 });
 
-test('FRAGILE = 1 always: furniture and canvases', () => {
+test('FRAGILE = 0: the 5 DH « fragile » option is not taken', () => {
   const base = { reference: 'CMD-F', total: 500, customer: { name: 'A', phone: '0612345678', city: 'Rabat', address: 'Rue 1' } };
   const consol = { id: 'CON-001', qty: 1, name: { fr: 'Console' }, options: [] };
-  assert.equal(parcelFields({ ...base, items: [consol] }).FRAGILE, 1);
+  assert.equal(parcelFields({ ...base, items: [consol] }).FRAGILE, 0);
+});
+
+test('pickup request fields from the settings', () => {
+  assert.deepEqual(
+    pickupFields({ phone: '+212 6 12 34 56 78', city: 'Casablanca - Maarif', address: 'Atelier, Rue 5' }, { comment: 'Après 14 h' }),
+    { PHONE: '0612345678', CITY: 'Casablanca - Maarif', ADDRESS: 'Atelier, Rue 5', COMMENT: 'Après 14 h', STICKERS: true },
+  );
+  assert.equal(pickupFields({}, { stickers: false }).STICKERS, false);
 });
 
 test('phone sent as 0XXXXXXXXX, COD = order total', () => {

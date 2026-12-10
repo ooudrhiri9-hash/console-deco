@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import AdminShell from '@/admin/AdminShell';
 import { api, ApiError } from '@/admin/client';
+import { apiUrl } from '@/config/api';
 import type { AdminCategory, Settings } from '@/admin/types';
 
 export default function SettingsPage() {
@@ -31,6 +32,15 @@ function ShopSettings() {
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Chargement impossible.'));
   }, []);
 
+  // Forcelog's city names for the pickup address (empty list: free text).
+  const [cities, setCities] = useState<string[]>([]);
+  useEffect(() => {
+    fetch(apiUrl('/api/cities'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { cities?: string[] } | null) => setCities([...new Set(d?.cities || [])]))
+      .catch(() => {});
+  }, []);
+
   if (error && !form) return <p className="adm-alert adm-alert--err">{error}</p>;
   if (!form) return <p className="adm-muted">Chargement…</p>;
 
@@ -44,6 +54,12 @@ function ShopSettings() {
     v: string,
   ) => {
     setForm((f) => (f ? { ...f, [k]: { ...(f[k] as Record<string, string>), [sub]: v } } : f));
+    setSaved(false);
+  };
+
+  const pickup = form?.pickup ?? { city: '', address: '', phone: '' };
+  const setPickup = (k: 'city' | 'address' | 'phone', v: string) => {
+    setForm((f) => (f ? { ...f, pickup: { ...(f.pickup ?? { city: '', address: '', phone: '' }), [k]: v } } : f));
     setSaved(false);
   };
 
@@ -110,6 +126,33 @@ function ShopSettings() {
       </div>
       <p className="adm-hint">
         Le lien « appeler » est reconstruit à partir du téléphone affiché : inutile de le saisir deux fois.
+      </p>
+
+      <h3 className="adm-legend" style={{ marginTop: '1.4rem' }}>Ramassage Forcelog</h3>
+      <div className="adm-fields">
+        <label className="adm-field">
+          <span>Ville / quartier (liste Forcelog)</span>
+          {cities.length ? (
+            <select value={pickup.city} onChange={(e) => setPickup('city', e.target.value)}>
+              <option value="">— Choisir —</option>
+              {pickup.city && !cities.includes(pickup.city) && <option value={pickup.city}>{pickup.city}</option>}
+              {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          ) : (
+            <input value={pickup.city} onChange={(e) => setPickup('city', e.target.value)} />
+          )}
+        </label>
+        <label className="adm-field">
+          <span>Adresse de ramassage</span>
+          <input value={pickup.address} maxLength={100} onChange={(e) => setPickup('address', e.target.value)} placeholder="Atelier, rue, n°" />
+        </label>
+        <label className="adm-field">
+          <span>Téléphone sur place</span>
+          <input value={pickup.phone} onChange={(e) => setPickup('phone', e.target.value)} placeholder="06 00 00 00 00" />
+        </label>
+      </div>
+      <p className="adm-hint">
+        Où le livreur Forcelog vient chercher les colis (bouton « Demander un ramassage » des commandes). Reste privé : n’apparaît pas sur le site.
       </p>
 
       <div className="adm-fields" style={{ marginTop: '.9rem' }}>

@@ -131,8 +131,9 @@ export function parcelFields(order, { city } = {}) {
     PRODUCT_NATURE: label.nature,
     COD: Math.max(0, Math.round(Number(order.total) || 0)),
     CAN_OPEN: Number(config().canOpen),
-    // Maison Déco ships furniture (consoles, tables) and canvases: always fragile.
-    FRAGILE: 1,
+    // « Colis fragile » costs 5 DH per parcel at Forcelog: the owner chose
+    // not to pay it (2026-12-10).
+    FRAGILE: 0,
   };
   return fields;
 }
@@ -189,6 +190,36 @@ export async function addParcel(order, options) {
     throw new Error(`Forcelog : ${r?.MESSAGE || cut(JSON.stringify(data), 200)}`);
   }
   return { trackingNumber: String(tracking), cityName: r['NEW-PARCEL'].CITY_NAME || '' };
+}
+
+/** The pickup request fields, from the shop settings (`settings.pickup`). */
+export function pickupFields(pickup = {}, { comment = '', stickers = true } = {}) {
+  return {
+    PHONE: cut(moroccanPhone(pickup.phone) || pickup.phone, 14),
+    CITY: cut(pickup.city, 50),
+    ADDRESS: cut(pickup.address, 100),
+    COMMENT: cut(comment, 100),
+    // « Avez-vous des stickers ? » : the labels are already printed and stuck on.
+    STICKERS: Boolean(stickers),
+  };
+}
+
+/**
+ * Asks Forcelog to come and collect the parcels waiting at the pickup address
+ * (« Demander un ramassage »): parcels created by the API stay « Nouveau colis »
+ * until then. Books a real courier visit.
+ */
+export async function createPickup(pickup, options) {
+  if (!forcelogEnabled()) throw new Error('Forcelog n’est pas configuré sur le serveur.');
+  const fields = pickupFields(pickup, options);
+  if (!fields.PHONE || !fields.CITY || !fields.ADDRESS) {
+    throw new Error('Adresse de ramassage incomplète : renseignez-la dans Réglages.');
+  }
+  fields.CITY = (await resolveCity(fields.CITY))?.code || fields.CITY;
+  const { data } = await call('/customer/Pickups/CreateRequest', { method: 'POST', json: fields });
+  const r = resultOf(data);
+  if (r?.RESULT !== 'SUCCESS') throw new Error(`Forcelog : ${r?.MESSAGE || cut(JSON.stringify(data), 200)}`);
+  return { message: r.MESSAGE || '' };
 }
 
 /**

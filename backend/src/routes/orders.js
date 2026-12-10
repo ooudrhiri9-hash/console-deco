@@ -8,7 +8,7 @@ import { sendOrderConfirmation, whatsappEnabled } from '../lib/whatsapp.js';
 import { capiEnabled, purchaseEvent, sendEvent } from '../lib/capi.js';
 import { fbId, LEAD_REF } from './leads.js';
 import {
-  addParcel, deleteParcel, forcelogCities, forcelogEnabled, parcelLabel, parcelStatus, suggestCity,
+  addParcel, createPickup, deleteParcel, forcelogCities, forcelogEnabled, parcelLabel, parcelStatus, suggestCity,
 } from '../lib/forcelog.js';
 
 /** Public: the checkout form only. */
@@ -323,6 +323,63 @@ adminOrderRoutes.get('/orders/:reference/forcelog/label', requireAdmin, async (r
     }
   } catch (e) {
     console.error('[order forcelog label]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+/**
+ * A parcel created by the API that nobody asked Forcelog to collect yet:
+ * still « Nouveau colis » (or no status received) and no pickup requested.
+ */
+const awaitingPickup = (o) => Boolean(o.forcelog?.trackingNumber)
+  && !o.forcelog.pickupRequestedAt
+  && ['', 'NEW_PARCEL'].includes(o.forcelog.parcelStatus || '')
+  && !['annulee', 'livree'].includes(o.status);
+
+/** Admin: parcels waiting for a pickup request, and whether one can be made. */
+adminOrderRoutes.get('/forcelog/pickup', requireAdmin, async (req, res) => {
+  try {
+    const [orders, settings] = await Promise.all([store.orders.all(), readSettings()]);
+    const p = settings.pickup || {};
+    res.json({
+      enabled: forcelogEnabled(),
+      configured: Boolean(p.city && p.address && p.phone),
+      pickup: { city: p.city || '', address: p.address || '' },
+      waiting: orders.filter(awaitingPickup).map((o) => ({
+        reference: o.reference, trackingNumber: o.forcelog.trackingNumber, city: o.forcelog.cityName || o.forcelog.city || '',
+      })),
+    });
+  } catch (e) {
+    console.error('[forcelog pickup GET]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+/**
+ * Admin: « Demander un ramassage » — one courier visit for every parcel
+ * waiting at the pickup address (Réglages). Refused when no parcel waits, so a
+ * second click does not book a second visit. Body: { comment?, stickers? }.
+ */
+adminOrderRoutes.post('/forcelog/pickup', requireAdmin, async (req, res) => {
+  try {
+    if (!forcelogEnabled()) return void res.status(400).json({ error: 'Forcelog n’est pas configuré sur le serveur.' });
+    const waiting = (await store.orders.all()).filter(awaitingPickup);
+    if (!waiting.length) return void res.status(400).json({ error: 'Aucun colis en attente de ramassage.' });
+    const { pickup } = await readSettings();
+    try {
+      await createPickup(pickup, { comment: clean(req.body?.comment, 100), stickers: req.body?.stickers !== false });
+    } catch (e) {
+      return void res.status(502).json({ error: clean(e.message, 300) });
+    }
+    const now = new Date().toISOString();
+    const updated = [];
+    for (const o of waiting) {
+      updated.push(await store.orders.update(o.reference, { forcelog: { ...o.forcelog, pickupRequestedAt: now } }));
+    }
+    console.log('[forcelog] ramassage demandé — %d colis (%s)', waiting.length, waiting.map((o) => o.reference).join(', '));
+    res.json({ ok: true, count: waiting.length, orders: updated.filter(Boolean) });
+  } catch (e) {
+    console.error('[forcelog pickup]', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });

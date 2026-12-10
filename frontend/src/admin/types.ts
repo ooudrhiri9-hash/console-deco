@@ -94,6 +94,8 @@ export type Order = {
     statusAt?: string;
     /** Refused, returned or cancelled: needs the shop owner. */
     problem?: boolean;
+    /** « Demander un ramassage » made for this parcel. */
+    pickupRequestedAt?: string;
     history?: { event: string; status: string; secondary: string; at: string }[];
   } | null;
   /** Parcels cancelled with « Annuler le colis Forcelog » (before a corrected resend). */
@@ -142,6 +144,8 @@ export type Settings = {
   phoneHref: string;
   whatsapp: string;
   email: string;
+  /** Where Forcelog collects the parcels (private, admin only). */
+  pickup?: { city: string; address: string; phone: string };
   address: { street: string; city: string; region: string; postalCode: string; country: string };
   hours: { fr: string; en: string };
   social: { instagram: string; facebook: string; tiktok: string };

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { store } from '../store/index.js';
 import { publicView } from '../lib/product.js';
-import { readSettings } from '../lib/settings.js';
+import { publicSettings, readSettings } from '../lib/settings.js';
 import { pickBestSellers } from '../lib/bestsellers.js';
 
 export const catalogueRoutes = Router();
@@ -26,7 +26,7 @@ catalogueRoutes.get('/catalogue', async (req, res) => {
     res.json({
       products: (products || []).filter((p) => p.active !== false).map(publicView),
       categories: (categories || []).sort((a, b) => (a.order ?? 99) - (b.order ?? 99)),
-      settings,
+      settings: publicSettings(settings),
       // Classement calcule sur les commandes reelles, ou a defaut la selection
       // faite dans /admin. Liste vide = rien a montrer, la boutique masque la
       // section plutot que d'inventer un palmares.
