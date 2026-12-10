@@ -6,7 +6,6 @@ import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
 import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
 import { confirmLink } from '@/admin/waMessages';
-import PickupPanel from '@/admin/PickupPanel';
 
 /**
  * Ouvre WhatsApp sur la conversation du client, le message de confirmation
@@ -454,16 +453,6 @@ function OrdersView() {
     <div className="adm-stack">
       {error && <p className="adm-alert adm-alert--err">{error}</p>}
       {notice && <p className="adm-alert adm-alert--ok">{notice}</p>}
-
-      <PickupPanel
-        refresh={orders}
-        onDone={(updated, msg) => {
-          const byRef = new Map(updated.map((o) => [o.reference, o]));
-          setOrders((list) => list.map((o) => byRef.get(o.reference) ?? o));
-          setError('');
-          setNotice(msg);
-        }}
-      />
 
       {showSale && (
         <WhatsAppSaleForm
