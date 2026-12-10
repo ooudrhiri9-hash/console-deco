@@ -79,6 +79,25 @@ export type Order = {
       test?: boolean;
     };
   };
+  /** Forcelog parcel (« Envoyer à Forcelog »), kept up to date by its webhook. */
+  forcelog?: {
+    trackingNumber?: string;
+    cityName?: string;
+    city?: string;
+    sentAt?: string;
+    /** Last refusal from Forcelog, when the parcel could not be created. */
+    error?: string;
+    failedAt?: string;
+    /** Latest status from the webhook (IN_PROGRESS, DELIVERED, RELAUNCH…). */
+    parcelStatus?: string;
+    secondaryStatus?: string;
+    statusAt?: string;
+    /** Refused, returned or cancelled: needs the shop owner. */
+    problem?: boolean;
+    history?: { event: string; status: string; secondary: string; at: string }[];
+  } | null;
+  /** Parcels cancelled with « Annuler le colis Forcelog » (before a corrected resend). */
+  forcelogCancelled?: (NonNullable<Order['forcelog']> & { cancelledAt: string })[];
   createdAt: string;
   updatedAt: string;
 };

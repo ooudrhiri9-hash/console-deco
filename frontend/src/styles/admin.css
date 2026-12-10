@@ -205,3 +205,14 @@ a.adm-btn { display: inline-block; text-decoration: none; }
 .adm-swatch { display: inline-flex; align-items: center; gap: .5rem; }
 .adm-swatch input[type='color'] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--line); background: none; cursor: pointer; }
 .adm-swatch em { font-size: .78rem; color: var(--ink-faint); }
+
+/* Bloc « Livraison Forcelog » dans le détail d'une commande. */
+.adm-fl {
+  margin-top: 1rem;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line, #e5e0d6);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+}
+.adm-fl .adm-legend { margin-top: 0; }
+.adm-fl .adm-row { align-items: center; }

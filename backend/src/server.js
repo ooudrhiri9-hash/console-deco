@@ -23,6 +23,7 @@ import { dashboardRoutes } from './routes/dashboard.js';
 import { uploadRoutes, UPLOAD_DIR } from './routes/uploads.js';
 import { publishRoutes } from './routes/publish.js';
 import { whatsappRoutes } from './routes/whatsapp.js';
+import { forcelogRoutes } from './routes/forcelog.js';
 import { d360, whatsappEnabled, whatsappProvider } from './lib/whatsapp.js';
 import { adminLeadRoutes, leadRoutes } from './routes/leads.js';
 import { capiEnabled } from './lib/capi.js';
@@ -110,6 +111,7 @@ app.use('/api', catalogueRoutes);
 app.use('/api', orderRoutes);
 app.use('/api', messageRoutes);
 app.use('/api', whatsappRoutes);
+app.use('/api', forcelogRoutes);
 app.use('/api', leadRoutes);
 
 app.use((req, res) => res.status(404).json({ error: 'Route inconnue' }));

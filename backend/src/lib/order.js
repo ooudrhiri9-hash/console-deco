@@ -13,19 +13,37 @@ export const OPEN_STATUSES = ['nouvelle', 'confirmee'];
 
 const MAX_LINES = 50;
 
+/**
+ * Un numéro marocain, ramené à 0XXXXXXXXX ; null sinon.
+ *
+ * Paiement à la livraison : un faux numéro (« 000000000 ») donne un colis
+ * imprimé que personne ne recevra. On accepte 06/07 (mobiles) et 05 (fixes),
+ * écrits 06…, +212 6…, 00212 6… ou 212 (0)6…, avec espaces, points ou tirets.
+ */
+export function moroccanPhone(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('00212')) d = d.slice(5);
+  else if (d.startsWith('212')) d = d.slice(3);
+  if (d.length === 9) d = `0${d}`;
+  return /^0[5-7]\d{8}$/.test(d) ? d : null;
+}
+
 function customer(raw = {}) {
   const c = {
-    name: clean(raw.name, 120),
+    // Name, city, address and notes follow Forcelog's parcel limits
+    // (RECEIVER 50, CITY 50, ADDRESS 100, COMMENT 100): what the customer
+    // typed is what the courier gets, nothing cut off at shipping time.
+    name: clean(raw.name, 50),
     phone: clean(raw.phone, 40),
     email: clean(raw.email, 160),
-    city: clean(raw.city, 80),
-    address: clean(raw.address, 400),
-    notes: clean(raw.notes, 1000),
+    city: clean(raw.city, 50),
+    address: clean(raw.address, 100),
+    notes: clean(raw.notes, 100),
   };
   if (!c.name) return { error: 'Le nom est obligatoire.' };
-  // Moroccan mobiles are 10 digits locally, 12 with the country code.
-  if (c.phone.replace(/\D/g, '').length < 9) return { error: 'Numéro de téléphone invalide.' };
+  if (!moroccanPhone(c.phone)) return { error: 'Numéro de téléphone invalide.' };
   if (!c.city) return { error: 'La ville est obligatoire.' };
+  if (!c.address) return { error: 'L’adresse de livraison est obligatoire.' };
   if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(c.email)) {
     return { error: 'Adresse e-mail invalide.' };
   }

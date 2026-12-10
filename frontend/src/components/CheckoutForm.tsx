@@ -16,10 +16,35 @@ import { metaIds } from '@/lib/leads';
 import { conversion } from '@/lib/gtag';
 import { saveLastOrder } from '@/lib/lastOrder';
 import { useCart } from './CartProvider';
+import CityCombobox, { norm } from './CityCombobox';
 
 type State = 'idle' | 'sending' | 'sent' | 'error';
 
 const EMPTY: OrderCustomer = { name: '', phone: '', email: '', city: '', address: '', notes: '' };
+
+const SEP = String.raw`(?: |\.|-)?`;
+const PHONE_PATTERN = String.raw`\s*(?:(?:\+|00)?212${SEP}(?:\(?0\)?)?${SEP}|0)[5-7](?:${SEP}[0-9]){8}\s*`;
+
+/**
+ * Forcelog's own city names (« Casablanca - Maarif »…), so the order carries a
+ * city the courier knows. Empty while loading or if the API is down: the box
+ * then stays free text and the admin fixes the city before shipping.
+ */
+export function useCities() {
+  const [cities, setCities] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    fetch(apiUrl('/api/cities'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { cities?: string[] } | null) => {
+        // Forcelog lists some cities twice (« Bouarfa »…): one row each.
+        if (alive && Array.isArray(d?.cities)) setCities([...new Set(d.cities)]);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  return cities;
+}
 
 export default function CheckoutForm({ locale }: { locale: Locale }) {
   const t = getDict(locale);
@@ -27,6 +52,18 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
   const [customer, setCustomer] = useState<OrderCustomer>(EMPTY);
   const [state, setState] = useState<State>('idle');
   const router = useRouter();
+  const cities = useCities();
+  const cityRef = useRef<HTMLInputElement>(null);
+
+  // The exact Forcelog spelling for what was typed (« casa maarif » → « Casablanca - Maarif »).
+  const matchCity = (v: string) => {
+    const n = norm(v);
+    return n ? cities.find((c) => norm(c) === n) : undefined;
+  };
+  const cityOk = !cities.length || Boolean(matchCity(customer.city));
+  useEffect(() => {
+    cityRef.current?.setCustomValidity(customer.city && !cityOk ? t.checkout.cityInvalid : '');
+  }, [customer.city, cityOk, t.checkout.cityInvalid]);
 
   const set = (k: keyof OrderCustomer) => (e: { target: { value: string } }) =>
     setCustomer((c) => ({ ...c, [k]: e.target.value }));
@@ -60,6 +97,11 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!cityOk) {
+      cityRef.current?.reportValidity();
+      return;
+    }
+    const sent = { ...customer, city: matchCity(customer.city) || customer.city.trim() };
     setState('sending');
     try {
       const res = await fetch(apiUrl('/api/orders'), {
@@ -67,7 +109,7 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           locale,
-          customer,
+          customer: sent,
           // Prices are recomputed from the catalogue server-side; what we send
           // is only what the customer was shown, kept for support calls.
           // `picked` ne part pas : ce sont les libellés affichés, que l'API
@@ -93,7 +135,7 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
       // /merci/ récapitule la commande alors que le panier est déjà vidé.
       saveLastOrder({
         reference: data?.reference || '',
-        customer: { name: customer.name, city: customer.city, address: customer.address },
+        customer: { name: sent.name, city: sent.city, address: sent.address },
         lines: orderLines.map(({ name, qty, price, picked }) => ({ name, qty, price, picked })),
         subtotal,
       });
@@ -141,7 +183,7 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
         <div className="field--row">
           <div className="field">
             <label htmlFor="name">{t.checkout.name} *</label>
-            <input id="name" name="name" required autoComplete="name" value={customer.name} onChange={set('name')} />
+            <input id="name" name="name" required maxLength={50} autoComplete="name" value={customer.name} onChange={set('name')} />
           </div>
           <div className="field">
             <label htmlFor="phone">{t.checkout.phone} *</label>
@@ -153,6 +195,9 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
               autoComplete="tel"
               inputMode="tel"
               placeholder="06 00 00 00 00"
+              // Même règle que l'API (moroccanPhone) : 05/06/07, +212 ou 00212.
+              pattern={PHONE_PATTERN}
+              title={t.checkout.phoneHint}
               value={customer.phone}
               onChange={set('phone')}
             />
@@ -161,8 +206,25 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
 
         <div className="field--row">
           <div className="field">
-            <label htmlFor="city">{t.checkout.city} *</label>
-            <input id="city" name="city" required autoComplete="address-level2" value={customer.city} onChange={set('city')} />
+            <label htmlFor="dest-pick">{t.checkout.city} *</label>
+            <CityCombobox
+              ref={cityRef}
+              cities={cities}
+              value={customer.city}
+              onChange={(city) => setCustomer((c) => ({ ...c, city }))}
+              // Picked or typed exactly: show Forcelog's spelling.
+              onCommit={() => {
+                const m = matchCity(customer.city);
+                if (m && m !== customer.city) setCustomer((c) => ({ ...c, city: m }));
+              }}
+              placeholder={t.checkout.cityPlaceholder}
+              noMatch={t.checkout.cityNoMatch}
+              invalid={Boolean(customer.city && !cityOk)}
+              describedBy="city-hint"
+            />
+            <small id="city-hint" className={`field__hint${customer.city && !cityOk ? ' field__hint--err' : ''}`}>
+              {customer.city && !cityOk ? t.checkout.cityInvalid : t.checkout.cityHint}
+            </small>
           </div>
           <div className="field">
             <label htmlFor="email">{t.checkout.email}</label>
@@ -172,12 +234,32 @@ export default function CheckoutForm({ locale }: { locale: Locale }) {
 
         <div className="field">
           <label htmlFor="address">{t.checkout.address} *</label>
-          <input id="address" name="address" required autoComplete="street-address" value={customer.address} onChange={set('address')} />
+          <input
+            id="address"
+            name="address"
+            required
+            maxLength={100}
+            autoComplete="street-address"
+            placeholder={t.checkout.addressPlaceholder}
+            value={customer.address}
+            onChange={set('address')}
+            aria-describedby="address-hint"
+          />
+          <small id="address-hint" className="field__hint">
+            {t.checkout.addressHint} <span className="field__count">{customer.address.length}/100</span>
+          </small>
         </div>
 
         <div className="field">
           <label htmlFor="notes">{t.checkout.notes}</label>
-          <textarea id="notes" name="notes" value={customer.notes} onChange={set('notes')} />
+          <input
+            id="notes"
+            name="notes"
+            maxLength={100}
+            placeholder={t.checkout.notesPlaceholder}
+            value={customer.notes}
+            onChange={set('notes')}
+          />
         </div>
 
         <p className="form-note">{t.checkout.payLabel}</p>

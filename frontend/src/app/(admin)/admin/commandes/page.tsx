@@ -29,6 +29,56 @@ function WhatsAppConfirm({ order, compact = false }: { order: Order; compact?: b
   );
 }
 
+/** Libellés lisibles des statuts Forcelog les plus courants. */
+const FL_LABEL: Record<string, string> = {
+  NEW_PARCEL: 'Colis créé',
+  WAITING_PICKUP: 'En attente de ramassage',
+  PICKED_UP: 'Ramassé',
+  IN_PROGRESS: 'En cours de livraison',
+  DISTRIBUTION: 'En distribution',
+  RELAUNCH: 'Relance',
+  POSTPONED: 'Reporté',
+  DELIVERED: 'Livré',
+  REFUSED: 'Refusé',
+  RETURNED: 'Retourné',
+  CANCELED: 'Annulé',
+  CANCELLED: 'Annulé',
+};
+const flLabel = (s?: string) => (s ? FL_LABEL[s] ?? s.replace(/_/g, ' ').toLowerCase() : '');
+
+/** Le colis Forcelog : numéro de suivi + dernier statut reçu. */
+function ForcelogBadge({ order }: { order: Order }) {
+  const f = order.forcelog;
+  if (!f) return null;
+  if (!f.trackingNumber) {
+    return f.error ? <span className="adm-badge adm-badge--danger" title={f.error}>Forcelog : refusé</span> : null;
+  }
+  return (
+    <div className="adm-small">
+      {f.problem && <span className="adm-badge adm-badge--danger">Colis : {flLabel(f.parcelStatus)}</span>}
+      <div className="adm-muted">
+        Forcelog <code>{f.trackingNumber}</code>
+        {!f.problem && f.parcelStatus && <> · {flLabel(f.parcelStatus)}</>}
+        {f.secondaryStatus && <> ({flLabel(f.secondaryStatus)})</>}
+      </div>
+    </div>
+  );
+}
+
+/** Ouvre le PDF base64 renvoyé par l'API dans un nouvel onglet (impression). */
+function openPdf(base64: string, name: string) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const w = window.open(url, '_blank');
+  if (!w) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${name}.pdf`;
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export default function OrdersPage() {
   return (
     <AdminShell title="Commandes">
@@ -343,6 +393,49 @@ function OrdersView() {
     }
   }
 
+  const replace = (saved: Order) => setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
+
+  async function sendToForcelog(order: Order, city: string) {
+    try {
+      const { order: saved } = await api<{ order: Order }>(
+        `/api/admin/orders/${order.reference}/forcelog`,
+        { method: 'POST', body: { city } },
+      );
+      replace(saved);
+      setError('');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Envoi à Forcelog impossible.');
+      load();
+    }
+  }
+
+  async function forcelogLabel(order: Order) {
+    try {
+      const { pdf, trackingNumber } = await api<{ pdf: string; trackingNumber: string }>(
+        `/api/admin/orders/${order.reference}/forcelog/label`,
+      );
+      openPdf(pdf, `etiquette-${trackingNumber}`);
+      setError('');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Étiquette indisponible.');
+    }
+  }
+
+  async function cancelForcelog(order: Order) {
+    const code = order.forcelog?.trackingNumber;
+    if (!window.confirm(
+      `Annuler le colis Forcelog ${code} ?\n\nIl sera supprimé chez Forcelog (seulement s’il n’a pas encore été ramassé). ` +
+      'La commande repasse « confirmée » : vous pourrez la corriger puis la renvoyer (nouveau numéro de suivi, nouvelle étiquette).',
+    )) return;
+    try {
+      const { order: saved } = await api<{ order: Order }>(`/api/admin/orders/${order.reference}/forcelog/cancel`, { method: 'POST' });
+      replace(saved);
+      setError('');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Annulation du colis impossible.');
+    }
+  }
+
   const [showSale, setShowSale] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -440,6 +533,9 @@ function OrdersView() {
                     onResend={resendWhatsApp}
                     onMeta={resendMeta}
                     onRemove={removeOrder}
+                    onForcelog={sendToForcelog}
+                    onLabel={forcelogLabel}
+                    onCancelForcelog={cancelForcelog}
                     images={images}
                   />
                 ))}
@@ -463,6 +559,9 @@ function Row({
   onResend,
   onMeta,
   onRemove,
+  onForcelog,
+  onLabel,
+  onCancelForcelog,
   images,
 }: {
   order: Order;
@@ -472,9 +571,29 @@ function Row({
   onResend: (o: Order) => void;
   onMeta: (o: Order) => void;
   onRemove: (o: Order) => void;
+  onForcelog: (o: Order, city: string) => Promise<void>;
+  onLabel: (o: Order) => void;
+  onCancelForcelog: (o: Order) => void;
   images: Record<string, string>;
 }) {
   const [note, setNote] = useState(order.adminNote || '');
+  const [flCity, setFlCity] = useState(order.forcelog?.city || order.customer.city);
+  const [sending, setSending] = useState(false);
+  const canSendForcelog = order.status === 'confirmee' && !order.forcelog?.trackingNumber && !order.quoteOnly;
+  const [flCities, setFlCities] = useState<string[]>([]);
+
+  // Forcelog's own city names (Casablanca is split by quartier): loaded when
+  // the detail opens, and the box pre-filled with the best match.
+  useEffect(() => {
+    if (!open || !canSendForcelog || flCities.length) return;
+    api<{ cities: string[]; suggestion: string | null }>(`/api/admin/orders/${order.reference}/forcelog/cities`)
+      .then(({ cities, suggestion }) => {
+        setFlCities(cities);
+        if (suggestion && !order.forcelog?.city) setFlCity(suggestion);
+      })
+      .catch(() => {}); // la saisie libre reste possible
+  }, [open, canSendForcelog, flCities.length, order.reference, order.forcelog?.city]);
+  const cityKnown = !flCities.length || flCities.some((c) => c.toLowerCase() === flCity.trim().toLowerCase());
 
   return (
     <>
@@ -503,6 +622,7 @@ function Row({
           <span className={badgeClass(order.status)}>{STATUS_LABEL[order.status]}</span>
           <WhatsAppBadge order={order} />
           <MetaBadge order={order} />
+          <ForcelogBadge order={order} />
         </td>
         <td className="adm-num">
           <span className="adm-quick adm-quick--end">
@@ -601,6 +721,84 @@ function Row({
                 </table>
               </div>
             </div>
+
+            <div className="adm-fl">
+              <h3 className="adm-legend">Livraison Forcelog</h3>
+              {order.forcelog?.trackingNumber ? (
+                <div className="adm-row">
+                  <p className="adm-small" style={{ margin: 0 }}>
+                    Colis <code>{order.forcelog.trackingNumber}</code>
+                    {order.forcelog.cityName && <> · {order.forcelog.cityName}</>}
+                    {order.forcelog.sentAt && <> · envoyé le {dateTime(order.forcelog.sentAt)}</>}
+                    {order.forcelog.parcelStatus && <><br />Dernier statut : <strong>{flLabel(order.forcelog.parcelStatus)}</strong>
+                      {order.forcelog.secondaryStatus && <> ({flLabel(order.forcelog.secondaryStatus)})</>}
+                      {order.forcelog.statusAt && <> — {dateTime(order.forcelog.statusAt)}</>}</>}
+                  </p>
+                  <button type="button" className="adm-btn" onClick={() => onLabel(order)}>
+                    Télécharger l’étiquette
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--danger"
+                    onClick={() => onCancelForcelog(order)}
+                    title="Supprime le colis chez Forcelog (s’il n’est pas encore ramassé) pour corriger la commande"
+                  >
+                    Annuler le colis Forcelog
+                  </button>
+                </div>
+              ) : canSendForcelog ? (
+                <div className="adm-row">
+                  <label className="adm-field" style={{ flex: '0 1 300px' }}>
+                    <span>Ville / quartier Forcelog</span>
+                    <input
+                      value={flCity}
+                      onChange={(e) => setFlCity(e.target.value)}
+                      list={`fl-cities-${order.reference}`}
+                      placeholder="Tapez pour chercher…"
+                    />
+                    <datalist id={`fl-cities-${order.reference}`}>
+                      {flCities.map((c) => <option key={c} value={c} />)}
+                    </datalist>
+                    {!cityKnown && (
+                      <small className="adm-small" style={{ color: 'var(--danger, #b42318)' }}>
+                        Ville inconnue chez Forcelog : choisissez-la dans la liste
+                        (Casablanca est découpée par quartier, sinon « Autre Quartier - Casablanca »).
+                      </small>
+                    )}
+                  </label>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--primary"
+                    style={{ alignSelf: 'end' }}
+                    disabled={sending || !flCity.trim() || !cityKnown}
+                    onClick={async () => {
+                      setSending(true);
+                      await onForcelog(order, flCity.trim());
+                      setSending(false);
+                    }}
+                  >
+                    {sending ? 'Envoi…' : `Envoyer à Forcelog (${dh(order.total)} à encaisser)`}
+                  </button>
+                </div>
+              ) : (
+                <p className="adm-small adm-muted" style={{ margin: 0 }}>
+                  {order.status === 'nouvelle'
+                    ? 'Confirmez d’abord la commande : le bouton « Envoyer à Forcelog » apparaîtra.'
+                    : 'Envoi à Forcelog réservé aux commandes « confirmées ».'}
+                </p>
+              )}
+              {order.forcelog?.error && !order.forcelog.trackingNumber && (
+                <p className="adm-alert adm-alert--err adm-small" style={{ marginTop: '.5rem' }}>
+                  Dernier refus de Forcelog : {order.forcelog.error}
+                </p>
+              )}
+            </div>
+
+            {order.forcelogCancelled?.map((c) => (
+              <p key={c.trackingNumber} className="adm-small adm-muted" style={{ margin: '.4rem 0 0' }}>
+                Colis {c.trackingNumber} annulé le {dateTime(c.cancelledAt)}.
+              </p>
+            ))}
 
             <div className="adm-row" style={{ marginTop: '1rem' }}>
               <label className="adm-field" style={{ flex: '1 1 320px' }}>
