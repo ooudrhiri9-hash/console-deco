@@ -45,7 +45,9 @@ const optionLabels = (item) => (item.options || [])
   .filter((o) => !o.basisForCustom && o.label?.fr)
   .filter((o) => !(o.id === 'cadre' && bareCanvas(item)))
   .sort((a, b) => isSize(b) - isSize(a))
-  .map((o) => String(o.label.fr).replace(/\s*×\s*/g, '×').trim());
+  // « Cadre caisse américaine » sur le site ; le mot « Cadre » ne va pas sur
+  // l'étiquette, où chaque ligne de trop pousse le montant hors de la zone.
+  .map((o) => String(o.label.fr).replace(/^Cadre (caisse américaine)$/i, 'Caisse américaine').replace(/\s*×\s*/g, '×').trim());
 
 const DETAILS = ['all', 'size', 'none'];
 

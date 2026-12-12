@@ -518,6 +518,10 @@ p { text-wrap: pretty; }
    FICHE PRODUIT — formats, cadre, achat, garanties
    ========================================================================== */
 .product__media { display: grid; gap: 1.1rem; min-width: 0; }
+/* Couleurs du cadre : sous la photo quand la fiche est en deux colonnes, sous
+   le choix de l'encadrement quand elle est en une seule. Même seuil que .product. */
+@media (max-width: 899.98px) { .frames-desktop { display: none; } }
+@media (min-width: 900px) { .frames-mobile { display: none; } }
 .product__title { margin-block: 0.6rem 0.5rem; }
 .product__main { transition: padding var(--slow) var(--ease), background-color var(--slow) var(--ease); }
 

@@ -64,7 +64,7 @@ export const categories: Category[] = [
     name: { fr: 'Tableaux', en: 'Wall art' },
     tagline: { fr: 'L’œuvre qui change la pièce', en: 'The work that changes the room' },
     description: {
-      fr: 'Tableaux décoratifs peints et finis à la main : abstrait, art marocain, calligraphie, matières et reliefs. Formats uniques, diptyques et triptyques, avec ou sans caisse américaine. Nous réalisons également les dimensions sur mesure pour un mur précis.',
+      fr: 'Tableaux décoratifs peints et finis à la main : abstrait, art marocain, calligraphie, matières et reliefs. Formats uniques, diptyques et triptyques, avec ou sans cadre caisse américaine. Nous réalisons également les dimensions sur mesure pour un mur précis.',
       en: 'Decorative artworks, hand-painted and hand-finished: abstract, Moroccan art, calligraphy, textures and relief. Single formats, diptychs and triptychs, with or without a floating frame. We also produce made-to-measure dimensions for a specific wall.',
     },
     image: '/media/categories/tableaux.webp',

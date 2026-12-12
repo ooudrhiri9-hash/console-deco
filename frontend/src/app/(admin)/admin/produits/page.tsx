@@ -135,7 +135,7 @@ const PRESETS: Record<'cadre' | 'dimensions' | 'encadrement', ProductOption> = {
     kind: 'frame',
     values: [
       { id: '', label: { fr: 'Faux cadre', en: 'Stretched canvas' }, extra: 0 },
-      { id: '', label: { fr: 'Caisse américaine', en: 'Floater frame' }, extra: 0, swatch: '#1c1917' },
+      { id: '', label: { fr: 'Cadre caisse américaine', en: 'Floater frame' }, extra: 0, swatch: '#1c1917' },
     ],
   },
 };
@@ -799,7 +799,7 @@ function ProductSheet({
                 <>
                   <p className="adm-hint" style={{ marginTop: '.8rem' }}>
                     Supplément selon le format (facultatif). Une case vide reprend le supplément
-                    ci-dessus. Utile quand l’écart change avec la taille : la caisse américaine
+                    ci-dessus. Utile quand l’écart change avec la taille : la cadre caisse américaine
                     coûte +230 DH en 80 × 80 mais +290 DH en 100 × 100.
                   </p>
                   <div style={{ overflowX: 'auto' }}>
@@ -874,7 +874,7 @@ function ProductSheet({
               className="adm-btn"
               onClick={() => setOptions([...options, structuredClone(PRESETS.encadrement)])}
             >
-              Faux cadre / caisse américaine
+              Faux cadre / cadre caisse américaine
             </button>
           </div>
           <p className="adm-hint" style={{ marginTop: '.6rem' }}>

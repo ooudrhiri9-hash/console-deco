@@ -100,14 +100,15 @@ export function FramePicker({
   choice,
   onChange,
   sizeId,
-}: PickerProps & { sizeId?: string }) {
+  scope = '',
+}: PickerProps & { sizeId?: string; /** Préfixe des id/name : la fiche affiche ce choix deux fois (téléphone, ordinateur). */ scope?: string }) {
   const showExtras = product.price > 0;
   return (
     <fieldset className="option option--frames">
       <Legend option={option} choice={choice} locale={locale} />
       <div className="option__values">
         {option.values.map((value) => {
-          const id = `opt-${option.id}-${value.id}`;
+          const id = `${scope}opt-${option.id}-${value.id}`;
           const selected = choice[option.id] === value.id;
           const extra = valueExtra(option, value, sizeId);
           return (
@@ -115,7 +116,7 @@ export function FramePicker({
               <input
                 id={id}
                 type="radio"
-                name={`option-${option.id}`}
+                name={`${scope}option-${option.id}`}
                 value={value.id}
                 checked={selected}
                 onChange={() => onChange(option.id, value.id)}

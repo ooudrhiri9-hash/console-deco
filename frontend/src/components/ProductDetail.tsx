@@ -155,16 +155,20 @@ export default function ProductDetail({
       <div className="product__media">
         <ProductGallery product={product} locale={locale} frame={frameValue?.swatch} />
         {/* Les couleurs ne s'affichent qu'avec la caisse américaine : un faux
-            cadre n'a pas de moulure. */}
+            cadre n'a pas de moulure. Sur téléphone, ce bloc est masqué : il
+            serait au-dessus de l'écran au moment du choix, les couleurs
+            sortent alors juste sous l'encadrement (frames-mobile). */}
         {frame && frameApplies && !removed && (
-          <FramePicker
-            product={product}
-            option={frame}
-            locale={locale}
-            choice={choice}
-            onChange={pick}
-            sizeId={sizeId}
-          />
+          <div className="frames-desktop">
+            <FramePicker
+              product={product}
+              option={frame}
+              locale={locale}
+              choice={choice}
+              onChange={pick}
+              sizeId={sizeId}
+            />
+          </div>
         )}
       </div>
 
@@ -296,6 +300,19 @@ export default function ProductDetail({
                   sizeId={sizeId}
                 />
               ))}
+              {frame && frameApplies && (
+                <div className="frames-mobile">
+                  <FramePicker
+                    product={product}
+                    option={frame}
+                    locale={locale}
+                    choice={choice}
+                    onChange={pick}
+                    sizeId={sizeId}
+                    scope="m-"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="option">
