@@ -5,7 +5,8 @@
  * { event, timestamp, data: { parcel_code, status, secondary_status,
  * is_exchange, is_essayage } }, signed with X-Forcelog-Signature.
  *
- * The order is found by its tracking number. DELIVERED marks it « livrée »;
+ * The order is found by its tracking number. DELIVERED marks it « livrée »
+ * (once every ticket is, when the order went out as several);
  * a refused / returned / cancelled parcel is flagged for the shop owner,
  * never cancelled automatically (a relaunch can still succeed).
  * Any valid call is answered 200 so Forcelog does not retry it.
@@ -14,9 +15,10 @@ import { Router } from 'express';
 import { store } from '../store/index.js';
 import { clean } from '../lib/text.js';
 import {
-  forcelogCities, forcelogEnabled, forcelogWebhookEnabled, isDeliveredStatus, isProblemStatus, parcelStatus,
+  forcelogCities, forcelogEnabled, forcelogWebhookEnabled, parcelStatus,
   validForcelogSignature,
 } from '../lib/forcelog.js';
+import { hasParcel, withOrderLock, withStatus } from '../lib/parcels.js';
 
 export const forcelogRoutes = Router();
 
@@ -56,7 +58,7 @@ forcelogRoutes.post('/webhooks/forcelog', async (req, res) => {
     let secondary = clean(d.secondary_status, 60);
     if (!code) return void res.json({ ok: true, ignored: 'no parcel_code' });
 
-    const order = await store.orders.find((o) => o.forcelog?.trackingNumber === code);
+    const order = await store.orders.find((o) => hasParcel(o, code));
     if (!order) {
       console.warn('[forcelog] colis inconnu %s (%s)', code, event);
       return void res.json({ ok: true, ignored: 'unknown parcel' });
@@ -73,25 +75,19 @@ forcelogRoutes.post('/webhooks/forcelog', async (req, res) => {
       secondary = clean(real.secondary || (real.status === d.status ? secondary : ''), 60);
     }
 
-    const now = new Date().toISOString();
-    const at = clean(req.body?.timestamp, 40) || now;
-    const history = [...(order.forcelog.history || []), { event, status, secondary, at }].slice(-MAX_HISTORY);
-    const patch = {
-      forcelog: {
-        ...order.forcelog,
-        parcelStatus: status || order.forcelog.parcelStatus || '',
-        secondaryStatus: secondary,
-        statusAt: at,
-        problem: isProblemStatus(status),
-        history,
-      },
-      updatedAt: now,
-    };
-    if (isDeliveredStatus(status) && order.status !== 'annulee' && order.status !== 'livree') {
-      patch.status = 'livree';
-      patch.forcelog.problem = false;
-    }
-    await store.orders.update(order.reference, patch);
+    await withOrderLock(order.reference, async () => {
+      // Read again: the order's other ticket may have been updated meanwhile.
+      const fresh = await store.orders.get(order.reference);
+      if (!fresh || !hasParcel(fresh, code)) return;
+      const now = new Date().toISOString();
+      const at = clean(req.body?.timestamp, 40) || now;
+      const { forcelog, delivered } = withStatus(fresh, code, { status, secondary, at });
+      const entry = { event, status, secondary, at, ...(forcelog.parcels ? { code } : {}) };
+      forcelog.history = [...(fresh.forcelog.history || []), entry].slice(-MAX_HISTORY);
+      const patch = { forcelog, updatedAt: now };
+      if (delivered && fresh.status !== 'annulee' && fresh.status !== 'livree') patch.status = 'livree';
+      await store.orders.update(fresh.reference, patch);
+    });
     console.log('[forcelog] %s %s → %s %s', order.reference, code, status, secondary);
     res.json({ ok: true });
   } catch (e) {

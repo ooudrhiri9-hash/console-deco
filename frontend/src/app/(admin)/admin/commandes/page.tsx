@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import AdminShell from '@/admin/AdminShell';
 import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
+import { codesOf, MAX_COD, parcelsOf, splitCod } from '@/admin/parcels';
 import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
 import { confirmLink } from '@/admin/waMessages';
 
@@ -55,12 +56,14 @@ function ForcelogBadge({ order }: { order: Order }) {
   }
   return (
     <div className="adm-small">
-      {f.problem && <span className="adm-badge adm-badge--danger">Colis : {flLabel(f.parcelStatus)}</span>}
-      <div className="adm-muted">
-        Forcelog <code>{f.trackingNumber}</code>
-        {!f.problem && f.parcelStatus && <> · {flLabel(f.parcelStatus)}</>}
-        {f.secondaryStatus && <> ({flLabel(f.secondaryStatus)})</>}
-      </div>
+      {f.problem && <span className="adm-badge adm-badge--danger">Colis : {flLabel(f.parcelStatus) || 'à vérifier'}</span>}
+      {parcelsOf(order).map((p) => (
+        <div key={p.trackingNumber} className="adm-muted">
+          Forcelog <code>{p.trackingNumber}</code>
+          {p.parcelStatus && (!p.problem || f.parcels) && <> · {flLabel(p.parcelStatus)}</>}
+          {p.secondaryStatus && <> ({flLabel(p.secondaryStatus)})</>}
+        </div>
+      ))}
     </div>
   );
 }
@@ -396,6 +399,12 @@ function OrdersView() {
   const replace = (saved: Order) => setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
 
   async function sendToForcelog(order: Order, city: string) {
+    const parts = splitCod(order.total);
+    if (parts.length > 1 && !window.confirm(
+      `Forcelog n’encaisse pas plus de ${dh(MAX_COD)} par colis.\n\n` +
+      `La commande part en ${parts.length} tickets pour le même client : ${parts.map((p) => dh(p)).join(' + ')} = ${dh(order.total)}.\n\n` +
+      'Créer ces tickets ?',
+    )) return;
     try {
       const { order: saved } = await api<{ order: Order }>(
         `/api/admin/orders/${order.reference}/forcelog`,
@@ -409,10 +418,10 @@ function OrdersView() {
     }
   }
 
-  async function forcelogLabel(order: Order) {
+  async function forcelogLabel(order: Order, code: string) {
     try {
       const { pdf, trackingNumber } = await api<{ pdf: string; trackingNumber: string }>(
-        `/api/admin/orders/${order.reference}/forcelog/label`,
+        `/api/admin/orders/${order.reference}/forcelog/label?code=${encodeURIComponent(code)}`,
       );
       openPdf(pdf, `etiquette-${trackingNumber}`);
       setError('');
@@ -422,9 +431,11 @@ function OrdersView() {
   }
 
   async function cancelForcelog(order: Order) {
-    const code = order.forcelog?.trackingNumber;
+    const n = parcelsOf(order).length;
     if (!window.confirm(
-      `Annuler le colis Forcelog ${code} ?\n\nIl sera supprimé chez Forcelog (seulement s’il n’a pas encore été ramassé). ` +
+      (n > 1
+        ? `Annuler les ${n} tickets Forcelog (${codesOf(order)}) ?\n\nIls seront supprimés chez Forcelog (seulement si aucun n’a encore été ramassé). `
+        : `Annuler le colis Forcelog ${codesOf(order)} ?\n\nIl sera supprimé chez Forcelog (seulement s’il n’a pas encore été ramassé). `) +
       'La commande repasse « confirmée » : vous pourrez la corriger puis la renvoyer (nouveau numéro de suivi, nouvelle étiquette).',
     )) return;
     try {
@@ -433,6 +444,7 @@ function OrdersView() {
       setError('');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Annulation du colis impossible.');
+      load();
     }
   }
 
@@ -572,10 +584,12 @@ function Row({
   onMeta: (o: Order) => void;
   onRemove: (o: Order) => void;
   onForcelog: (o: Order, city: string) => Promise<void>;
-  onLabel: (o: Order) => void;
+  onLabel: (o: Order, code: string) => void;
   onCancelForcelog: (o: Order) => void;
   images: Record<string, string>;
 }) {
+  const parcels = parcelsOf(order);
+  const codParts = splitCod(order.total);
   const [note, setNote] = useState(order.adminNote || '');
   const [flCity, setFlCity] = useState(order.forcelog?.city || order.customer.city);
   const [sending, setSending] = useState(false);
@@ -727,24 +741,34 @@ function Row({
               {order.forcelog?.trackingNumber ? (
                 <div className="adm-row">
                   <p className="adm-small" style={{ margin: 0 }}>
-                    Colis <code>{order.forcelog.trackingNumber}</code>
+                    {parcels.length > 1
+                      ? <>{parcels.length} tickets, {dh(order.total)} en tout</>
+                      : <>Colis <code>{parcels[0]?.trackingNumber}</code></>}
                     {order.forcelog.cityName && <> · {order.forcelog.cityName}</>}
                     {order.forcelog.sentAt && <> · envoyé le {dateTime(order.forcelog.sentAt)}</>}
                     {order.forcelog.pickupRequestedAt && <> · ramassage demandé le {dateTime(order.forcelog.pickupRequestedAt)}</>}
-                    {order.forcelog.parcelStatus && <><br />Dernier statut : <strong>{flLabel(order.forcelog.parcelStatus)}</strong>
-                      {order.forcelog.secondaryStatus && <> ({flLabel(order.forcelog.secondaryStatus)})</>}
-                      {order.forcelog.statusAt && <> — {dateTime(order.forcelog.statusAt)}</>}</>}
+                    {parcels.map((p, k) => (parcels.length > 1 || p.parcelStatus) && (
+                      <span key={p.trackingNumber}>
+                        <br />
+                        {parcels.length > 1 && <>Ticket {k + 1} — {dh(p.cod)} : <code>{p.trackingNumber}</code></>}
+                        {p.parcelStatus && <>{parcels.length > 1 ? ' · ' : 'Dernier statut : '}<strong>{flLabel(p.parcelStatus)}</strong>
+                          {p.secondaryStatus && <> ({flLabel(p.secondaryStatus)})</>}
+                          {p.statusAt && <> — {dateTime(p.statusAt)}</>}</>}
+                      </span>
+                    ))}
                   </p>
-                  <button type="button" className="adm-btn" onClick={() => onLabel(order)}>
-                    Télécharger l’étiquette
-                  </button>
+                  {parcels.map((p, k) => (
+                    <button key={p.trackingNumber} type="button" className="adm-btn" onClick={() => onLabel(order, p.trackingNumber)}>
+                      {parcels.length > 1 ? `Étiquette ${k + 1} (${dh(p.cod)})` : 'Télécharger l’étiquette'}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className="adm-btn adm-btn--danger"
                     onClick={() => onCancelForcelog(order)}
                     title="Supprime le colis chez Forcelog (s’il n’est pas encore ramassé) pour corriger la commande"
                   >
-                    Annuler le colis Forcelog
+                    {parcels.length > 1 ? 'Annuler les tickets Forcelog' : 'Annuler le colis Forcelog'}
                   </button>
                 </div>
               ) : canSendForcelog ? (
@@ -778,7 +802,9 @@ function Row({
                       setSending(false);
                     }}
                   >
-                    {sending ? 'Envoi…' : `Envoyer à Forcelog (${dh(order.total)} à encaisser)`}
+                    {sending ? 'Envoi…' : codParts.length > 1
+                      ? `Envoyer à Forcelog (${codParts.length} tickets : ${codParts.map((p) => dh(p)).join(' + ')})`
+                      : `Envoyer à Forcelog (${dh(order.total)} à encaisser)`}
                   </button>
                 </div>
               ) : (
@@ -788,7 +814,7 @@ function Row({
                     : 'Envoi à Forcelog réservé aux commandes « confirmées ».'}
                 </p>
               )}
-              {order.forcelog?.error && !order.forcelog.trackingNumber && (
+              {order.forcelog?.error && (!order.forcelog.trackingNumber || order.forcelog.incomplete) && (
                 <p className="adm-alert adm-alert--err adm-small" style={{ marginTop: '.5rem' }}>
                   Dernier refus de Forcelog : {order.forcelog.error}
                 </p>
@@ -797,7 +823,7 @@ function Row({
 
             {order.forcelogCancelled?.map((c) => (
               <p key={c.trackingNumber} className="adm-small adm-muted" style={{ margin: '.4rem 0 0' }}>
-                Colis {c.trackingNumber} annulé le {dateTime(c.cancelledAt)}.
+                Colis {c.parcels?.map((p) => p.trackingNumber).join(' + ') || c.trackingNumber} annulé le {dateTime(c.cancelledAt)}.
               </p>
             ))}
 

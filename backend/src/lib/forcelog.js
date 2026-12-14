@@ -57,7 +57,7 @@ const DETAILS = ['all', 'size', 'none'];
  * Too long (several items): name + size, then names only. `most` caps the
  * detail ('size' / 'none') when the label has no room left.
  */
-export function productNature(order, most = 'all') {
+export function productNature(order, most = 'all', max = 100) {
   const items = order.items || [];
   const line = (i, detail) => {
     const labels = optionLabels(i);
@@ -66,9 +66,9 @@ export function productNature(order, most = 'all') {
   };
   for (const detail of DETAILS.slice(DETAILS.indexOf(most))) {
     const text = cut(items.map((i) => line(i, detail)).join(' + '), 1000);
-    if (text && text.length <= 100) return text;
+    if (text && text.length <= max) return text;
   }
-  return cut(items.map((i) => line(i, 'none')).join(' + ') || 'Mobilier & décoration', 100);
+  return cut(items.map((i) => line(i, 'none')).join(' + ') || 'Mobilier & décoration', max);
 }
 
 /**
@@ -104,15 +104,15 @@ const labelLines = (prefix, text) => Math.ceil((prefix.length + text.length) / C
 /**
  * The richest address + product pair that fits the label: notes in the
  * address first (the driver needs them), then less product detail, then the
- * address without the notes.
+ * address without the notes. `prefix` opens the product line (tickets 1/2, 2/2).
  */
-export function labelText(order) {
+export function labelText(order, prefix = '') {
   const c = order.customer || {};
   let last = null;
   for (const withNotes of [true, false]) {
     const address = deliveryAddress(c, { withNotes });
     for (const most of DETAILS) {
-      const nature = productNature(order, most);
+      const nature = prefix + productNature(order, most, 100 - prefix.length);
       last = { address, nature };
       if (labelLines('- ', address) + labelLines('- Nature de produit: ', nature) <= LABEL_LINES) return last;
     }
@@ -120,18 +120,23 @@ export function labelText(order) {
   return last;
 }
 
-/** The AddParcel fields for an order. `city` overrides the customer's spelling. */
-export function parcelFields(order, { city } = {}) {
+/**
+ * The AddParcel fields for an order. `city` overrides the customer's spelling.
+ * `ticket` { number, of, cod }: one of several parcels for the same order
+ * (lib/parcels.js) — the driver reads that they go together, and the full price.
+ */
+export function parcelFields(order, { city, ticket } = {}) {
   const c = order.customer || {};
-  const label = labelText(order);
+  const total = Math.max(0, Math.round(Number(order.total) || 0));
+  const label = labelText(order, ticket ? `Ticket ${ticket.number}/${ticket.of} (total ${total} DH) - ` : '');
   const fields = {
-    ORDER_NUM: cut(order.reference, 20),
+    ORDER_NUM: ticket ? `${cut(order.reference, 17)}-${ticket.number}` : cut(order.reference, 20),
     RECEIVER: cut(c.name, 50),
     PHONE: cut(moroccanPhone(c.phone) || c.phone, 14),
     CITY: cut(city || c.city, 50),
     ADDRESS: label.address,
     PRODUCT_NATURE: label.nature,
-    COD: Math.max(0, Math.round(Number(order.total) || 0)),
+    COD: ticket ? ticket.cod : total,
     CAN_OPEN: Number(config().canOpen),
     // « Colis fragile » costs 5 DH per parcel at Forcelog: the owner chose
     // not to pay it (2026-12-10).

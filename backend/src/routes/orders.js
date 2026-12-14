@@ -8,8 +8,9 @@ import { sendOrderConfirmation, whatsappEnabled } from '../lib/whatsapp.js';
 import { capiEnabled, purchaseEvent, sendEvent } from '../lib/capi.js';
 import { fbId, LEAD_REF } from './leads.js';
 import {
-  addParcel, createPickup, deleteParcel, forcelogCities, forcelogEnabled, parcelLabel, parcelStatus, suggestCity,
+  createPickup, deleteParcel, forcelogCities, forcelogEnabled, parcelLabel, parcelStatus, suggestCity,
 } from '../lib/forcelog.js';
+import { createParcels, hasParcel, livingParcels, parcelsOf, withOrderLock } from '../lib/parcels.js';
 
 /** Public: the checkout form only. */
 export const orderRoutes = Router();
@@ -246,11 +247,12 @@ adminOrderRoutes.post('/orders/:reference/whatsapp', requireAdmin, async (req, r
 
 /**
  * Admin: « Envoyer à Forcelog » — creates the parcel for a CONFIRMED order,
- * stores the tracking number and moves the order to « expédiée ».
+ * stores the tracking number and moves the order to « expédiée ». Above 2500 DH
+ * the amount is split over several tickets (lib/parcels.js).
  * Body (optional): { city } — the city as Forcelog spells it, when the
  * customer's spelling was refused.
  */
-adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, async (req, res) => {
+adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, (req, res) => withOrderLock(req.params.reference, async () => {
   try {
     const order = await store.orders.get(req.params.reference);
     if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
@@ -270,18 +272,26 @@ adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, async (req, r
     const city = clean(req.body?.city, 50);
     const now = new Date().toISOString();
     try {
-      const { trackingNumber, cityName } = await addParcel(order, { city });
+      const { parcels, cityName } = await createParcels(order, { city });
       const updated = await store.orders.update(order.reference, {
         status: 'expediee',
-        forcelog: { trackingNumber, cityName, city: city || order.customer.city, sentAt: now, history: [] },
+        forcelog: {
+          trackingNumber: parcels[0].trackingNumber, cityName, city: city || order.customer.city, sentAt: now, history: [],
+          ...(parcels.length > 1 ? { parcels } : {}),
+        },
         updatedAt: now,
       });
-      console.log('[forcelog] %s → colis %s', order.reference, trackingNumber);
+      console.log('[forcelog] %s → colis %s', order.reference, parcels.map((p) => `${p.trackingNumber} (${p.cod} DH)`).join(' + '));
       res.json({ ok: true, order: updated });
     } catch (e) {
       const error = clean(e.message, 300);
+      // A first ticket that could not be deleted stays on the order: it blocks
+      // a second send until « Annuler » removes it.
+      const left = e.left?.length
+        ? { trackingNumber: e.left[0].trackingNumber, cityName: e.cityName, parcels: e.left, incomplete: true, problem: true, sentAt: now }
+        : {};
       const updated = await store.orders.update(order.reference, {
-        forcelog: { ...(order.forcelog || {}), error, failedAt: now },
+        forcelog: { ...(order.forcelog || {}), ...left, error, failedAt: now },
       });
       console.error('[forcelog] %s — %s', order.reference, error);
       res.status(502).json({ error, order: updated });
@@ -290,7 +300,7 @@ adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, async (req, r
     console.error('[order forcelog]', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
-});
+}));
 
 /** Admin: Forcelog's city list + the best match for this order (pre-fills the box). */
 adminOrderRoutes.get('/orders/:reference/forcelog/cities', requireAdmin, async (req, res) => {
@@ -310,11 +320,12 @@ adminOrderRoutes.get('/orders/:reference/forcelog/cities', requireAdmin, async (
   }
 });
 
-/** Admin: the parcel label (PDF, base64) for printing. */
+/** Admin: a parcel's label (PDF, base64) for printing. ?code= picks one of several tickets. */
 adminOrderRoutes.get('/orders/:reference/forcelog/label', requireAdmin, async (req, res) => {
   try {
     const order = await store.orders.get(req.params.reference);
-    const code = order?.forcelog?.trackingNumber;
+    const wanted = clean(req.query.code, 40);
+    const code = wanted ? (hasParcel(order, wanted) && wanted) : order?.forcelog?.trackingNumber;
     if (!code) return void res.status(404).json({ error: 'Pas de colis Forcelog pour cette commande.' });
     try {
       res.json({ ok: true, trackingNumber: code, pdf: await parcelLabel(code) });
@@ -390,32 +401,52 @@ const NOT_PICKED_UP = ['NEW_PARCEL', 'WAITING_PICKUP'];
 /**
  * Admin: « Annuler le colis Forcelog ». Only while Forcelog has not picked the
  * parcel up (status re-read from Forcelog, not trusted from our copy). The
+ * order's tickets go together: all of them, or none if one has left. The
  * order goes back to « confirmée » so it can be corrected and sent again; the
  * cancelled parcel is kept in `forcelogCancelled`.
  */
-adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, async (req, res) => {
+adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, (req, res) => withOrderLock(req.params.reference, async () => {
   try {
     const order = await store.orders.get(req.params.reference);
     if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
-    const code = order.forcelog?.trackingNumber;
-    if (!code) return void res.status(400).json({ error: 'Cette commande n’a pas de colis Forcelog.' });
+    const parcels = livingParcels(order);
+    if (!parcels.length) return void res.status(400).json({ error: 'Cette commande n’a pas de colis Forcelog.' });
 
-    let current;
-    try {
-      current = await parcelStatus(code);
-    } catch (e) {
-      return void res.status(502).json({ error: `Statut du colis illisible chez Forcelog : ${clean(e.message, 200)}` });
-    }
-    if (current && !NOT_PICKED_UP.includes(current.status)) {
-      return void res.status(400).json({
-        error: `Le colis est déjà « ${current.label || current.status} » chez Forcelog : il ne peut plus être annulé ici. Contactez Forcelog.`,
-      });
+    for (const { trackingNumber: code } of parcels) {
+      let current;
+      try {
+        current = await parcelStatus(code);
+      } catch (e) {
+        return void res.status(502).json({ error: `Statut du colis illisible chez Forcelog : ${clean(e.message, 200)}` });
+      }
+      if (current && !NOT_PICKED_UP.includes(current.status)) {
+        return void res.status(400).json({
+          error: `Le colis ${code} est déjà « ${current.label || current.status} » chez Forcelog : il ne peut plus être annulé ici. Contactez Forcelog.`,
+        });
+      }
     }
 
-    try {
-      await deleteParcel(code);
-    } catch (e) {
-      return void res.status(502).json({ error: clean(e.message, 300) });
+    const gone = new Set();
+    for (const { trackingNumber: code } of parcels) {
+      try {
+        await deleteParcel(code);
+        gone.add(code);
+      } catch (e) {
+        let error = clean(e.message, 300);
+        let saved;
+        if (gone.size) {
+          // Half cancelled: remembered, so that trying again only deletes the rest.
+          error = `Ticket ${[...gone].join(', ')} annulé, mais pas ${code} — ${error}. Réessayez « Annuler ».`;
+          saved = await store.orders.update(order.reference, {
+            forcelog: {
+              ...order.forcelog,
+              problem: true,
+              parcels: parcelsOf(order).map((p) => (gone.has(p.trackingNumber) ? { ...p, cancelled: true } : p)),
+            },
+          });
+        }
+        return void res.status(502).json({ error, order: saved });
+      }
     }
     const now = new Date().toISOString();
     const updated = await store.orders.update(order.reference, {
@@ -424,13 +455,13 @@ adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, async 
       forcelogCancelled: [...(order.forcelogCancelled || []), { ...order.forcelog, cancelledAt: now }],
       updatedAt: now,
     });
-    console.log('[forcelog] %s colis %s annulé', order.reference, code);
+    console.log('[forcelog] %s colis %s annulé', order.reference, [...gone].join(' + '));
     res.json({ ok: true, order: updated });
   } catch (e) {
     console.error('[order forcelog cancel]', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
-});
+}));
 
 adminOrderRoutes.get('/orders', requireAdmin, async (req, res) => {
   try {

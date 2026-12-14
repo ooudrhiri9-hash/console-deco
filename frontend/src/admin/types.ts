@@ -96,7 +96,20 @@ export type Order = {
     problem?: boolean;
     /** « Demander un ramassage » made for this parcel. */
     pickupRequestedAt?: string;
-    history?: { event: string; status: string; secondary: string; at: string }[];
+    history?: { event: string; status: string; secondary: string; at: string; code?: string }[];
+    /** Above 2500 DH: one entry per ticket (trackingNumber above is the first). */
+    parcels?: {
+      trackingNumber: string;
+      /** Amount collected on this ticket (DH). */
+      cod: number;
+      parcelStatus?: string;
+      secondaryStatus?: string;
+      statusAt?: string;
+      problem?: boolean;
+      cancelled?: boolean;
+    }[];
+    /** Some tickets were refused and one created could not be deleted. */
+    incomplete?: boolean;
   } | null;
   /** Parcels cancelled with « Annuler le colis Forcelog » (before a corrected resend). */
   forcelogCancelled?: (NonNullable<Order['forcelog']> & { cancelledAt: string })[];
