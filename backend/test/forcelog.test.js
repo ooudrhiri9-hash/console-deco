@@ -151,3 +151,43 @@ test('suggest: city written in the address or the city box', async () => {
   assert.equal(await guess('Maarif'), 'Casablanca - Maarif');
   assert.equal(await guess('Ville inconnue', 'rue 1'), null);
 });
+
+/* ---------- Forcelog's limits are bytes, not characters ---------- */
+
+test('product nature: 100 bytes, sizes kept, no « & » (CMD-ZKD9W8, refused twice)', () => {
+  const order = { items: [
+    { id: 'A', qty: 1, name: { fr: 'Nuages de matière — bordeaux & rose' },
+      options: [opt('dimensions', '2 × 80 × 120 cm'), opt('encadrement', 'Cadre caisse américaine'), opt('cadre', 'Marron')] },
+    { id: 'B', qty: 1, name: { fr: 'Vagues organiques — olive & rouille' },
+      options: [opt('dimensions', '80 × 120 cm'), opt('encadrement', 'Cadre caisse américaine'), opt('cadre', 'Doré')] },
+  ] };
+  const nature = productNature(order);
+  assert.equal(nature, 'Nuages de matière - bordeaux et rose 2x80x120 + Vagues organiques - olive et rouille 80x120');
+  assert.ok(Buffer.byteLength(nature) <= 100);
+});
+
+test('« & » and quotes: name, address and notes fit even once HTML-escaped', () => {
+  const f = parcelFields({
+    reference: 'CMD-TEST01', total: 500,
+    customer: { name: 'Sara & Ali '.repeat(8), phone: '0612345678', city: 'Rabat', address: "Rue de l'Atlas & d'Ifrane ".repeat(6), notes: "Porte d'entrée & cour" },
+    items: [{ id: 'X', qty: 1, name: { fr: "L'arbre & l'oiseau ".repeat(8) }, options: [] }],
+  });
+  for (const [field, max] of [['RECEIVER', 50], ['ADDRESS', 100], ['PRODUCT_NATURE', 100]]) {
+    assert.ok(f[field] && !f[field].includes('&'), field);
+    assert.ok(Buffer.byteLength(f[field].replace(/'/g, '&#039;')) <= max, `${field}: ${f[field]}`);
+  }
+});
+
+test('every text field fits in bytes, accents and Arabic included', () => {
+  for (const word of ['é', 'شارع ', '😀', 'résidence ']) {
+    const f = parcelFields({
+      reference: 'CMD-ZKD9W8', total: 2800,
+      customer: { name: word.repeat(50), phone: '0612345678', city: 'Rabat', address: word.repeat(60), notes: word.repeat(30) },
+      items: Array(5).fill({ id: 'X', qty: 1, name: { fr: word.repeat(12) }, options: [] }),
+    }, { ticket: { number: 1, of: 2, cod: 2500 } });
+    for (const [field, max] of [['RECEIVER', 50], ['ADDRESS', 100], ['PRODUCT_NATURE', 100]]) {
+      assert.ok(f[field] && Buffer.byteLength(f[field]) <= max, `${field}: ${f[field]}`);
+      assert.ok(!f[field].includes('\uFFFD') && f[field].isWellFormed(), field);
+    }
+  }
+});

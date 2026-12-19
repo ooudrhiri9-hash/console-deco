@@ -28,8 +28,29 @@ const config = () => ({
 export const forcelogEnabled = () => Boolean(config().key);
 export const forcelogWebhookEnabled = () => Boolean(config().secret);
 
-/** Fits Forcelog's field limits: single line, max characters. */
-const cut = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+/**
+ * Forcelog's « max chars » are bytes: « é » and « × » count for 2, « — » for 3.
+ * CMD-ZKD9W8 (2026-12-15) was refused with 95 characters = 103 bytes, then
+ * again with 99 bytes: it held two « & », probably stored as « &amp; ». So
+ * « & » is written « et » (plain) and quotes, < and > count for 6 (« &#039; »).
+ */
+const size = (text) => Buffer.byteLength(text.replace(/["'<>]/g, '&#039;'), 'utf8');
+const plain = (v) => String(v ?? '').replace(/\s*&\s*/g, ' et ');
+
+/** The start of the text that fits in `max` bytes, never half a character. */
+const fit = (text, max) => {
+  let out = '';
+  let used = 0;
+  for (const ch of text) {
+    used += size(ch);
+    if (used > max) break;
+    out += ch;
+  }
+  return out;
+};
+
+/** Fits Forcelog's field limits: single line, max bytes. */
+const cut = (v, max) => fit(String(v ?? '').replace(/\s+/g, ' ').trim(), max).trim();
 
 /**
  * The chosen options of a line, as shown to the customer: size first, then
@@ -49,44 +70,50 @@ const optionLabels = (item) => (item.options || [])
   // l'étiquette, où chaque ligne de trop pousse le montant hors de la zone.
   .map((o) => String(o.label.fr).replace(/^Cadre (caisse américaine)$/i, 'Caisse américaine').replace(/\s*×\s*/g, '×').trim());
 
-const DETAILS = ['all', 'size', 'none'];
+// 'compact': the size without spaces or unit (« 80x120 »), before giving it up.
+const DETAILS = ['all', 'size', 'compact', 'none'];
 
 /**
- * PRODUCT_NATURE (max 100) — what the packer and the driver read:
+ * PRODUCT_NATURE (max 100 bytes) — what the packer and the driver read:
  * « Totem 120×80 cm, Caisse américaine, Doré ».
  * Too long (several items): name + size, then names only. `most` caps the
- * detail ('size' / 'none') when the label has no room left.
+ * detail ('size' / 'compact' / 'none') when the label has no room left.
  */
 export function productNature(order, most = 'all', max = 100) {
   const items = order.items || [];
   const line = (i, detail) => {
     const labels = optionLabels(i);
-    const shown = detail === 'all' ? labels : detail === 'size' ? labels.slice(0, 1) : [];
-    return `${i.name?.fr || i.id}${shown.length ? ` ${shown.join(', ')}` : ''}${i.qty > 1 ? ` x${i.qty}` : ''}`;
+    const short = labels.slice(0, 1).map((l) => l.replace(/×/g, 'x').replace(/\s*cm$/i, ''));
+    const shown = { all: labels, size: labels.slice(0, 1), compact: short, none: [] }[detail];
+    // A plain hyphen: the long dash of the names costs 3 of the 100 bytes.
+    const name = plain(i.name?.fr || i.id).replace(/[–—]/g, '-');
+    return `${name}${shown.length ? ` ${shown.join(', ')}` : ''}${i.qty > 1 ? ` x${i.qty}` : ''}`;
   };
   for (const detail of DETAILS.slice(DETAILS.indexOf(most))) {
     const text = cut(items.map((i) => line(i, detail)).join(' + '), 1000);
-    if (text && text.length <= max) return text;
+    if (text && size(text) <= max) return text;
   }
-  return cut(items.map((i) => line(i, 'none')).join(' + ') || 'Mobilier & décoration', max);
+  return cut(items.map((i) => line(i, 'none')).join(' + ') || 'Mobilier et décoration', max);
 }
 
 /**
- * ADDRESS (max 100) — the driver reads this line, not always the comment.
+ * ADDRESS (max 100 bytes) — the driver reads this line, not always the comment.
  * Customers often put the building / floor / landmark in the notes
  * (CMD-KGF4TH, 2026-12-09), so the notes are added when both fit.
  */
 export function deliveryAddress(c = {}, { withNotes = true } = {}) {
-  const address = cut(c.address || c.city, 100);
+  const address = cut(plain(c.address || c.city), 100);
   if (!withNotes) return address;
-  const notes = cut(c.notes, 100);
+  const notes = cut(plain(c.notes), 100);
   if (!notes || address.toLowerCase().includes(notes.toLowerCase())) return address;
   const both = `${address}, ${notes}`;
-  if (both.length <= 100) return both;
+  if (size(both) <= 100) return both;
   // Too long: building / floor first, the street or quartier (also in CITY)
   // shortened at a word boundary.
   const flipped = `${notes}, ${address}`;
-  return flipped.slice(0, 101).replace(/\s+\S*$/, '').replace(/[\s,]+$/, '');
+  const kept = fit(flipped, 100);
+  const wordEnds = /\s/.test(flipped[kept.length] || ' ');
+  return (wordEnds ? kept : kept.replace(/\s+\S*$/, '')).replace(/[\s,]+$/, '');
 }
 
 /*
@@ -128,10 +155,12 @@ export function labelText(order, prefix = '') {
 export function parcelFields(order, { city, ticket } = {}) {
   const c = order.customer || {};
   const total = Math.max(0, Math.round(Number(order.total) || 0));
-  const label = labelText(order, ticket ? `Ticket ${ticket.number}/${ticket.of} (total ${total} DH) - ` : '');
+  // Several orders in one parcel (lib/parcels.js): the packer reads how many.
+  const several = order.grouped > 1 ? `${order.grouped} commandes - ` : '';
+  const label = labelText(order, several + (ticket ? `Ticket ${ticket.number}/${ticket.of} (total ${total} DH) - ` : ''));
   const fields = {
     ORDER_NUM: ticket ? `${cut(order.reference, 17)}-${ticket.number}` : cut(order.reference, 20),
-    RECEIVER: cut(c.name, 50),
+    RECEIVER: cut(plain(c.name), 50),
     PHONE: cut(moroccanPhone(c.phone) || c.phone, 14),
     CITY: cut(city || c.city, 50),
     ADDRESS: label.address,

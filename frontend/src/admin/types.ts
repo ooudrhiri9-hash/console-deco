@@ -110,9 +110,17 @@ export type Order = {
     }[];
     /** Some tickets were refused and one created could not be deleted. */
     incomplete?: boolean;
+    /** Several orders of one customer in this parcel: their references, and the amount for all. */
+    group?: string[];
+    cod?: number;
   } | null;
   /** Parcels cancelled with « Annuler le colis Forcelog » (before a corrected resend). */
   forcelogCancelled?: (NonNullable<Order['forcelog']> & { cancelledAt: string })[];
+  /** The same customer's other orders that could share the parcel (admin list only). */
+  sameClient?: {
+    reference: string; status: OrderStatus; createdAt: string; total: number; quoteOnly: boolean;
+    city: string; address: string; trackingNumber?: string;
+  }[];
   /** Key of the customer's « Modifier ma commande » link (admin list only). */
   editKey?: string;
   /** Last time the customer changed the order through that link. */

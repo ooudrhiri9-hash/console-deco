@@ -216,3 +216,11 @@ a.adm-btn { display: inline-block; text-decoration: none; }
 }
 .adm-fl .adm-legend { margin-top: 0; }
 .adm-fl .adm-row { align-items: center; }
+
+/* Les autres commandes du même client, à mettre dans le même colis. */
+.adm-same { border: 1px solid var(--line); border-radius: var(--radius, 8px); padding: .7rem .9rem; margin: 0 0 .9rem; display: grid; gap: .6rem; }
+.adm-same legend { font-weight: 600; padding: 0 .35rem; }
+.adm-same label { display: flex; gap: .6rem; align-items: flex-start; cursor: pointer; }
+.adm-same input { margin-top: .2rem; flex: none; }
+.adm-same .adm-badge { margin-left: .4rem; }
+.adm-same p { margin: 0; }

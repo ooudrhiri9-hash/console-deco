@@ -8,8 +8,13 @@
  * exists » is tested the same way for every order. Only an order with several
  * tickets carries `order.forcelog.parcels`, one entry each:
  * { trackingNumber, cod, parcelStatus, secondaryStatus, statusAt, problem, cancelled }.
+ *
+ * Orders of the same customer can share one parcel, so the delivery fee is paid
+ * once: each of them then carries the same `order.forcelog`, with `group` (the
+ * references) and `cod` (the amount collected for all of them).
  */
 import { addParcel, deleteParcel, isDeliveredStatus, isProblemStatus } from './forcelog.js';
+import { moroccanPhone } from './order.js';
 
 /** The most Forcelog collects on one parcel (DH). */
 export const MAX_COD = 2500;
@@ -32,7 +37,7 @@ export function parcelsOf(order) {
   if (!f?.trackingNumber) return [];
   return [{
     trackingNumber: f.trackingNumber,
-    cod: order.total,
+    cod: f.cod ?? order.total,
     parcelStatus: f.parcelStatus,
     secondaryStatus: f.secondaryStatus,
     statusAt: f.statusAt,
@@ -115,6 +120,62 @@ export async function createParcels(order, { city } = {}, api = { addParcel, del
   return { parcels, cityName };
 }
 
+/** The customer behind an order: the phone number, however it was typed. */
+export const clientKey = (order) => {
+  const phone = order?.customer?.phone;
+  const digits = String(phone ?? '').replace(/\D/g, '');
+  return moroccanPhone(phone) || (digits.length >= 9 ? digits : '');
+};
+
+/** Forcelog statuses before the courier has the parcel: it can still be deleted. */
+export const NOT_PICKED_UP = ['NEW_PARCEL', 'WAITING_PICKUP'];
+
+/**
+ * reference → the customer's other orders that could share its parcel: not
+ * sent yet, or sent in a parcel that can still be cancelled. Only for orders
+ * still to be sent.
+ */
+export function sameClientOrders(orders) {
+  const toSend = (o) => ['nouvelle', 'confirmee'].includes(o.status) && !o.forcelog?.trackingNumber;
+  const waiting = (o) => o.status === 'expediee' && o.forcelog?.trackingNumber
+    && ['', ...NOT_PICKED_UP].includes(o.forcelog.parcelStatus || '');
+  const byClient = new Map();
+  for (const o of orders) {
+    const key = clientKey(o);
+    if (key && (toSend(o) || waiting(o))) byClient.set(key, [...(byClient.get(key) || []), o]);
+  }
+  const out = new Map();
+  for (const group of byClient.values()) {
+    for (const o of group.length > 1 ? group.filter(toSend) : []) {
+      out.set(o.reference, group.filter((x) => x !== o).map((x) => ({
+        reference: x.reference,
+        status: x.status,
+        createdAt: x.createdAt,
+        total: x.total,
+        quoteOnly: Boolean(x.quoteOnly),
+        city: x.customer.city,
+        address: x.customer.address,
+        ...(x.forcelog?.trackingNumber ? { trackingNumber: x.forcelog.trackingNumber } : {}),
+      })));
+    }
+  }
+  return out;
+}
+
+/** Orders of one customer as a single one, for the parcel: the first gives the address. */
+export function groupOrders(orders) {
+  if (orders.length < 2) return orders[0];
+  return {
+    ...orders[0],
+    grouped: orders.length,
+    items: orders.flatMap((o) => o.items || []),
+    total: orders.reduce((n, o) => n + o.total, 0),
+  };
+}
+
+/** The references sharing this order's parcel, itself included. */
+export const groupOf = (order) => order?.forcelog?.group || [order?.reference];
+
 /**
  * One change at a time per order. Forcelog reports the two tickets of an order
  * in the same second: without this the second write would erase the first.
@@ -132,3 +193,7 @@ export async function withOrderLock(reference, work) {
     if (queues.get(reference) === tail) queues.delete(reference);
   }
 }
+
+/** The same for several orders. Always locked in the same order: no deadlock. */
+export const withOrderLocks = (references, work) => [...new Set(references)].sort()
+  .reduceRight((next, ref) => () => withOrderLock(ref, next), work)();

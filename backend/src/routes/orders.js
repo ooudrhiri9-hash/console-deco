@@ -13,7 +13,10 @@ import { fbId, LEAD_REF } from './leads.js';
 import {
   createPickup, deleteParcel, forcelogCities, forcelogEnabled, parcelLabel, parcelStatus, suggestCity,
 } from '../lib/forcelog.js';
-import { createParcels, hasParcel, livingParcels, parcelsOf, withOrderLock } from '../lib/parcels.js';
+import {
+  clientKey, createParcels, groupOf, groupOrders, hasParcel, livingParcels, NOT_PICKED_UP, parcelsOf, sameClientOrders,
+  withOrderLock, withOrderLocks,
+} from '../lib/parcels.js';
 
 /** Public: the checkout form only. */
 export const orderRoutes = Router();
@@ -316,21 +319,38 @@ adminOrderRoutes.post('/orders/:reference/whatsapp', requireAdmin, async (req, r
  * Admin: « Envoyer à Forcelog » — creates the parcel for a CONFIRMED order,
  * stores the tracking number and moves the order to « expédiée ». Above 2500 DH
  * the amount is split over several tickets (lib/parcels.js).
- * Body (optional): { city } — the city as Forcelog spells it, when the
- * customer's spelling was refused.
+ * Body (optional): { city, with } — the city as Forcelog spells it, when the
+ * customer's spelling was refused; `with`: references of the same customer's
+ * other orders, sent in the same parcel (one delivery fee). The address is the
+ * one of the order in the URL.
  */
-adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, (req, res) => withOrderLock(req.params.reference, async () => {
+const sendReferences = (req) => [...new Set([
+  req.params.reference,
+  ...(Array.isArray(req.body?.with) ? req.body.with : []).slice(0, 20).map((r) => clean(r, 20).toUpperCase()).filter(Boolean),
+])];
+
+adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, (req, res) => withOrderLocks(sendReferences(req), async () => {
   try {
-    const order = await store.orders.get(req.params.reference);
+    const references = sendReferences(req);
+    const orders = [];
+    for (const reference of references) orders.push(await store.orders.get(reference));
+    const [order] = orders;
     if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
-    if (order.forcelog?.trackingNumber) {
-      return void res.status(400).json({ error: `Déjà envoyée à Forcelog (${order.forcelog.trackingNumber}).` });
-    }
-    if (order.status !== 'confirmee') {
-      return void res.status(400).json({ error: 'Seule une commande « confirmée » peut être envoyée à Forcelog.' });
-    }
-    if (order.quoteOnly || !(order.total > 0)) {
-      return void res.status(400).json({ error: 'Commande sans prix (devis) : fixez le prix avant l’envoi.' });
+    for (const [k, o] of orders.entries()) {
+      const which = references.length > 1 ? `${references[k]} : ` : '';
+      if (!o) return void res.status(404).json({ error: `${which}commande introuvable.` });
+      if (o.forcelog?.trackingNumber) {
+        return void res.status(400).json({ error: `${which}Déjà envoyée à Forcelog (${o.forcelog.trackingNumber}).` });
+      }
+      if (o.status !== 'confirmee') {
+        return void res.status(400).json({ error: `${which}Seule une commande « confirmée » peut être envoyée à Forcelog.` });
+      }
+      if (o.quoteOnly || !(o.total > 0)) {
+        return void res.status(400).json({ error: `${which}Commande sans prix (devis) : fixez le prix avant l’envoi.` });
+      }
+      if (k && (!clientKey(o) || clientKey(o) !== clientKey(order))) {
+        return void res.status(400).json({ error: `${which}ce n’est pas le même client (téléphone différent).` });
+      }
     }
     if (!forcelogEnabled()) {
       return void res.status(400).json({ error: 'Forcelog n’est pas configuré sur le serveur (FORCELOG_API_KEY manquant).' });
@@ -339,16 +359,22 @@ adminOrderRoutes.post('/orders/:reference/forcelog', requireAdmin, (req, res) =>
     const city = clean(req.body?.city, 50);
     const now = new Date().toISOString();
     try {
-      const { parcels, cityName } = await createParcels(order, { city });
-      const updated = await store.orders.update(order.reference, {
-        status: 'expediee',
-        forcelog: {
-          trackingNumber: parcels[0].trackingNumber, cityName, city: city || order.customer.city, sentAt: now, history: [],
-          ...(parcels.length > 1 ? { parcels } : {}),
-        },
-        updatedAt: now,
-      });
-      console.log('[forcelog] %s → colis %s', order.reference, parcels.map((p) => `${p.trackingNumber} (${p.cod} DH)`).join(' + '));
+      const whole = groupOrders(orders);
+      const { parcels, cityName } = await createParcels(whole, { city });
+      const saved = [];
+      for (const { reference } of orders) {
+        saved.push(await store.orders.update(reference, {
+          status: 'expediee',
+          forcelog: {
+            trackingNumber: parcels[0].trackingNumber, cityName, city: city || order.customer.city, sentAt: now, history: [],
+            ...(parcels.length > 1 ? { parcels } : {}),
+            ...(references.length > 1 ? { group: references, cod: whole.total } : {}),
+          },
+          updatedAt: now,
+        }));
+      }
+      const [updated] = saved;
+      console.log('[forcelog] %s → colis %s', references.join(' + '), parcels.map((p) => `${p.trackingNumber} (${p.cod} DH)`).join(' + '));
       res.json({ ok: true, order: updated });
     } catch (e) {
       const error = clean(e.message, 300);
@@ -462,21 +488,27 @@ adminOrderRoutes.post('/forcelog/pickup', requireAdmin, async (req, res) => {
   }
 });
 
-/** Forcelog statuses before the courier has the parcel: it can still be deleted. */
-const NOT_PICKED_UP = ['NEW_PARCEL', 'WAITING_PICKUP'];
-
 /**
  * Admin: « Annuler le colis Forcelog ». Only while Forcelog has not picked the
  * parcel up (status re-read from Forcelog, not trusted from our copy). The
  * order's tickets go together: all of them, or none if one has left. The
  * order goes back to « confirmée » so it can be corrected and sent again; the
- * cancelled parcel is kept in `forcelogCancelled`.
+ * cancelled parcel is kept in `forcelogCancelled`. Orders sharing the parcel
+ * all go back together.
  */
-adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, (req, res) => withOrderLock(req.params.reference, async () => {
+async function cancelParcels(req, res, references) {
   try {
     const order = await store.orders.get(req.params.reference);
     if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
+    if (groupOf(order).join() !== references.join()) {
+      return void res.status(409).json({ error: 'Cette commande vient de changer. Actualisez la page.' });
+    }
     const parcels = livingParcels(order);
+    const others = [];
+    for (const reference of references.filter((r) => r !== order.reference)) {
+      const o = await store.orders.get(reference);
+      if (o && hasParcel(o, order.forcelog?.trackingNumber)) others.push(o);
+    }
     if (!parcels.length) return void res.status(400).json({ error: 'Cette commande n’a pas de colis Forcelog.' });
 
     for (const { trackingNumber: code } of parcels) {
@@ -504,31 +536,46 @@ adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, (req, 
         if (gone.size) {
           // Half cancelled: remembered, so that trying again only deletes the rest.
           error = `Ticket ${[...gone].join(', ')} annulé, mais pas ${code} — ${error}. Réessayez « Annuler ».`;
-          saved = await store.orders.update(order.reference, {
+          const half = (o) => store.orders.update(o.reference, {
             forcelog: {
-              ...order.forcelog,
+              ...o.forcelog,
               problem: true,
-              parcels: parcelsOf(order).map((p) => (gone.has(p.trackingNumber) ? { ...p, cancelled: true } : p)),
+              parcels: parcelsOf(o).map((p) => (gone.has(p.trackingNumber) ? { ...p, cancelled: true } : p)),
             },
           });
+          saved = await half(order);
+          for (const o of others) await half(o);
         }
         return void res.status(502).json({ error, order: saved });
       }
     }
     const now = new Date().toISOString();
-    const updated = await store.orders.update(order.reference, {
+    const back = (o) => store.orders.update(o.reference, {
       status: 'confirmee',
       forcelog: null,
-      forcelogCancelled: [...(order.forcelogCancelled || []), { ...order.forcelog, cancelledAt: now }],
+      forcelogCancelled: [...(o.forcelogCancelled || []), { ...o.forcelog, cancelledAt: now }],
       updatedAt: now,
     });
-    console.log('[forcelog] %s colis %s annulé', order.reference, [...gone].join(' + '));
+    const updated = await back(order);
+    for (const o of others) await back(o);
+    console.log('[forcelog] %s colis %s annulé', references.join(' + '), [...gone].join(' + '));
     res.json({ ok: true, order: updated });
   } catch (e) {
     console.error('[order forcelog cancel]', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
-}));
+}
+adminOrderRoutes.post('/orders/:reference/forcelog/cancel', requireAdmin, async (req, res) => {
+  try {
+    const order = await store.orders.get(req.params.reference);
+    if (!order) return void res.status(404).json({ error: 'Commande introuvable' });
+    const references = groupOf(order);
+    await withOrderLocks(references, () => cancelParcels(req, res, references));
+  } catch (e) {
+    console.error('[order forcelog cancel]', e);
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
 
 adminOrderRoutes.get('/orders', requireAdmin, async (req, res) => {
   try {
@@ -537,6 +584,8 @@ adminOrderRoutes.get('/orders', requireAdmin, async (req, res) => {
 
     let orders = (await store.orders.all())
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    // Before the filters: the customer's other orders count even when hidden.
+    const sameClient = sameClientOrders(orders);
 
     if (STATUSES.includes(status)) orders = orders.filter((o) => o.status === status);
     if (search) {
@@ -546,7 +595,11 @@ adminOrderRoutes.get('/orders', requireAdmin, async (req, res) => {
 
     // The key of each customer's « Modifier ma commande » link (website orders only).
     res.json({
-      orders: orders.map((o) => (o.channel === 'whatsapp' ? o : { ...o, editKey: editKey(o.reference) })),
+      orders: orders.map((o) => ({
+        ...o,
+        ...(o.channel === 'whatsapp' ? {} : { editKey: editKey(o.reference) }),
+        ...(sameClient.has(o.reference) ? { sameClient: sameClient.get(o.reference) } : {}),
+      })),
       statuses: STATUSES,
     });
   } catch (e) {

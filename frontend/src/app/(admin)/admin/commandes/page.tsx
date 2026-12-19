@@ -122,7 +122,65 @@ function ForcelogBadge({ order }: { order: Order }) {
           {p.secondaryStatus && <> ({flLabel(p.secondaryStatus)})</>}
         </div>
       ))}
+      {f.group && <div className="adm-muted">Même colis : {f.group.filter((r) => r !== order.reference).join(', ')}</div>}
     </div>
+  );
+}
+
+type Sibling = NonNullable<Order['sameClient']>[number];
+
+/** Une autre commande du client peut partir dans le même colis : confirmée, avec un prix, pas encore envoyée. */
+const canJoin = (s: Sibling) => s.status === 'confirmee' && !s.trackingNumber && !s.quoteOnly && s.total > 0;
+const plain = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const sameCity = (a: string, b: string) => !plain(a) || !plain(b) || plain(a) === plain(b);
+
+/**
+ * Les autres commandes du même client : les cocher les met dans le même colis,
+ * donc un seul frais de livraison.
+ */
+function SameClient({ order, picked, onPick }: { order: Order; picked: string[]; onPick: (refs: string[]) => void }) {
+  const list = order.sameClient || [];
+  if (!list.length) return null;
+  const all = [order, ...list.filter((s) => picked.includes(s.reference))];
+  const total = all.reduce((n, o) => n + o.total, 0);
+  const apart = all.reduce((n, o) => n + splitCod(o.total).length, 0);
+  const together = splitCod(total).length;
+  return (
+    <fieldset className="adm-same">
+      <legend>Ce client a {list.length > 1 ? `${list.length} autres commandes` : 'une autre commande'} : mettez-les dans le même colis</legend>
+      {list.map((s) => (
+        <label key={s.reference} className="adm-small">
+          <input
+            type="checkbox"
+            disabled={!canJoin(s)}
+            checked={canJoin(s) && picked.includes(s.reference)}
+            onChange={(e) => onPick(e.target.checked ? [...picked, s.reference] : picked.filter((r) => r !== s.reference))}
+          />
+          <span>
+            <code>{s.reference}</code> · {dateTime(s.createdAt)} · <strong>{s.quoteOnly ? 'devis' : dh(s.total)}</strong>
+            <br />
+            <span className="adm-muted">{[s.address, s.city].filter(Boolean).join(', ')}</span>
+            {canJoin(s) && (plain(s.address) !== plain(order.customer.address) || !sameCity(s.city, order.customer.city)) && (
+              <span className="adm-badge adm-badge--warn">Adresse différente : vérifiez</span>
+            )}
+            {!canJoin(s) && (
+              <span className="adm-badge">
+                {s.trackingNumber
+                  ? `Déjà dans le colis ${s.trackingNumber} : annulez ce colis pour regrouper`
+                  : s.quoteOnly ? 'Prix à fixer avant de regrouper' : 'À confirmer avant de regrouper'}
+              </span>
+            )}
+          </span>
+        </label>
+      ))}
+      {all.length > 1 && (
+        <p className="adm-small">
+          <strong>{all.length} commandes, {dh(total)} à encaisser : {together} colis au lieu de {apart}.</strong>{' '}
+          {together === apart && `Aucune livraison économisée (Forcelog n’encaisse pas plus de ${dh(MAX_COD)} par colis). `}
+          Livraison à l’adresse de la commande {order.reference} : {[order.customer.address, order.customer.city].filter(Boolean).join(', ')}.
+        </p>
+      )}
+    </fieldset>
   );
 }
 
@@ -384,8 +442,8 @@ function OrdersView() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (status) params.set('status', status === TO_CALL ? 'nouvelle' : status);
@@ -417,8 +475,12 @@ function OrdersView() {
   }, []);
 
   // La clé du lien client n'est donnée que par la liste : on la garde.
-  const replace = (saved: Order) =>
+  const replace = (saved: Order) => {
     setOrders((list) => list.map((o) => (o.reference === saved.reference ? { ...saved, editKey: saved.editKey ?? o.editKey } : o)));
+    // Les autres commandes de ce client changent avec elle (regroupement, statuts).
+    const before = orders.find((o) => o.reference === saved.reference);
+    if (before?.sameClient || before?.forcelog?.group || saved.forcelog?.group || before?.forcelog?.trackingNumber !== saved.forcelog?.trackingNumber) load(true);
+  };
 
   async function setOrderStatus(order: Order, next: OrderStatus, adminNote?: string) {
     try {
@@ -458,17 +520,18 @@ function OrdersView() {
     }
   }
 
-  async function sendToForcelog(order: Order, city: string) {
-    const parts = splitCod(order.total);
+  async function sendToForcelog(order: Order, city: string, others: string[]) {
+    const total = (order.sameClient || []).reduce((n, s) => (others.includes(s.reference) ? n + s.total : n), order.total);
+    const parts = splitCod(total);
     if (parts.length > 1 && !window.confirm(
       `Forcelog n’encaisse pas plus de ${dh(MAX_COD)} par colis.\n\n` +
-      `La commande part en ${parts.length} tickets pour le même client : ${parts.map((p) => dh(p)).join(' + ')} = ${dh(order.total)}.\n\n` +
+      `${others.length ? `Les ${others.length + 1} commandes partent` : 'La commande part'} en ${parts.length} tickets pour le même client : ${parts.map((p) => dh(p)).join(' + ')} = ${dh(total)}.\n\n` +
       'Créer ces tickets ?',
     )) return;
     try {
       const { order: saved } = await api<{ order: Order }>(
         `/api/admin/orders/${order.reference}/forcelog`,
-        { method: 'POST', body: { city } },
+        { method: 'POST', body: { city, ...(others.length ? { with: others } : {}) } },
       );
       replace(saved);
       setError('');
@@ -492,11 +555,13 @@ function OrdersView() {
 
   async function cancelForcelog(order: Order) {
     const n = parcelsOf(order).length;
+    const group = order.forcelog?.group;
     if (!window.confirm(
       (n > 1
         ? `Annuler les ${n} tickets Forcelog (${codesOf(order)}) ?\n\nIls seront supprimés chez Forcelog (seulement si aucun n’a encore été ramassé). `
         : `Annuler le colis Forcelog ${codesOf(order)} ?\n\nIl sera supprimé chez Forcelog (seulement s’il n’a pas encore été ramassé). `) +
-      'La commande repasse « confirmée » : vous pourrez la corriger puis la renvoyer (nouveau numéro de suivi, nouvelle étiquette).',
+      (group ? `Les ${group.length} commandes de ce colis (${group.join(', ')}) repassent « confirmées »` : 'La commande repasse « confirmée »') +
+      ' : vous pourrez la corriger puis la renvoyer (nouveau numéro de suivi, nouvelle étiquette).',
     )) return;
     try {
       const { order: saved } = await api<{ order: Order }>(`/api/admin/orders/${order.reference}/forcelog/cancel`, { method: 'POST' });
@@ -570,7 +635,7 @@ function OrdersView() {
               + Vente WhatsApp
             </button>
           )}
-          <button type="button" className="adm-btn" style={showSale ? { marginLeft: 'auto' } : undefined} onClick={load}>
+          <button type="button" className="adm-btn" style={showSale ? { marginLeft: 'auto' } : undefined} onClick={() => load()}>
             Actualiser
           </button>
         </div>
@@ -643,13 +708,20 @@ function Row({
   onResend: (o: Order) => void;
   onMeta: (o: Order) => void;
   onRemove: (o: Order) => void;
-  onForcelog: (o: Order, city: string) => Promise<void>;
+  onForcelog: (o: Order, city: string, others: string[]) => Promise<void>;
   onLabel: (o: Order, code: string) => void;
   onCancelForcelog: (o: Order) => void;
   images: Record<string, string>;
 }) {
   const parcels = parcelsOf(order);
-  const codParts = splitCod(order.total);
+  // Cochées d'avance : même client, même ville, prêtes à partir.
+  const joinable = (order.sameClient || []).filter(canJoin);
+  const [choice, setChoice] = useState<string[] | null>(null);
+  const others = joinable
+    .filter((s) => (choice ? choice.includes(s.reference) : sameCity(s.city, order.customer.city)))
+    .map((s) => s.reference);
+  const sendTotal = joinable.reduce((n, s) => (others.includes(s.reference) ? n + s.total : n), order.total);
+  const codParts = splitCod(sendTotal);
   const [note, setNote] = useState(order.adminNote || '');
   const [flCity, setFlCity] = useState(order.forcelog?.city || order.customer.city);
   const [sending, setSending] = useState(false);
@@ -700,6 +772,11 @@ function Row({
           {order.clientEditedAt && (
             <span className="adm-badge adm-badge--warn" title={`Le ${dateTime(order.clientEditedAt)}`}>
               Modifiée par le client
+            </span>
+          )}
+          {order.sameClient && (
+            <span className="adm-badge adm-badge--warn" title={order.sameClient.map((s) => s.reference).join(', ')}>
+              Même client : {order.sameClient.length + 1} commandes
             </span>
           )}
         </td>
@@ -807,11 +884,17 @@ function Row({
                 <div className="adm-row">
                   <p className="adm-small" style={{ margin: 0 }}>
                     {parcels.length > 1
-                      ? <>{parcels.length} tickets, {dh(order.total)} en tout</>
+                      ? <>{parcels.length} tickets, {dh(order.forcelog.cod ?? order.total)} en tout</>
                       : <>Colis <code>{parcels[0]?.trackingNumber}</code></>}
                     {order.forcelog.cityName && <> · {order.forcelog.cityName}</>}
                     {order.forcelog.sentAt && <> · envoyé le {dateTime(order.forcelog.sentAt)}</>}
                     {order.forcelog.pickupRequestedAt && <> · ramassage demandé le {dateTime(order.forcelog.pickupRequestedAt)}</>}
+                    {order.forcelog.group && (
+                      <>
+                        <br />
+                        <strong>{order.forcelog.group.length} commandes dans ce colis</strong> ({order.forcelog.group.join(', ')}), {dh(order.forcelog.cod ?? order.total)} à encaisser
+                      </>
+                    )}
                     {parcels.map((p, k) => (parcels.length > 1 || p.parcelStatus) && (
                       <span key={p.trackingNumber}>
                         <br />
@@ -837,6 +920,8 @@ function Row({
                   </button>
                 </div>
               ) : canSendForcelog ? (
+                <>
+                <SameClient order={order} picked={others} onPick={setChoice} />
                 <div className="adm-row">
                   <label className="adm-field" style={{ flex: '0 1 300px' }}>
                     <span>Ville / quartier Forcelog</span>
@@ -863,15 +948,18 @@ function Row({
                     disabled={sending || !flCity.trim() || !cityKnown}
                     onClick={async () => {
                       setSending(true);
-                      await onForcelog(order, flCity.trim());
+                      await onForcelog(order, flCity.trim(), others);
                       setSending(false);
                     }}
                   >
                     {sending ? 'Envoi…' : codParts.length > 1
-                      ? `Envoyer à Forcelog (${codParts.length} tickets : ${codParts.map((p) => dh(p)).join(' + ')})`
-                      : `Envoyer à Forcelog (${dh(order.total)} à encaisser)`}
+                      ? `Envoyer ${others.length ? `les ${others.length + 1} commandes ` : ''}à Forcelog (${codParts.length} tickets : ${codParts.map((p) => dh(p)).join(' + ')})`
+                      : others.length
+                        ? `Envoyer les ${others.length + 1} commandes en un seul colis (${dh(sendTotal)} à encaisser)`
+                        : `Envoyer à Forcelog (${dh(order.total)} à encaisser)`}
                   </button>
                 </div>
+                </>
               ) : (
                 <p className="adm-small adm-muted" style={{ margin: 0 }}>
                   {order.status === 'nouvelle'

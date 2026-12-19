@@ -26,7 +26,7 @@ export function parcelsOf(order: Order): Parcel[] {
   if (!f?.trackingNumber) return [];
   return [{
     trackingNumber: f.trackingNumber,
-    cod: order.total,
+    cod: f.cod ?? order.total,
     parcelStatus: f.parcelStatus,
     secondaryStatus: f.secondaryStatus,
     statusAt: f.statusAt,
