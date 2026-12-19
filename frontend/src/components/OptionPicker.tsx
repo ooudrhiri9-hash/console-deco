@@ -26,6 +26,8 @@ type PickerProps = {
   locale: Locale;
   choice: OptionChoice;
   onChange: (optionId: string, valueId: string) => void;
+  /** Préfixe des id/name, quand le même choix est affiché plusieurs fois sur la page. */
+  scope?: string;
 };
 
 /** Le nom du choix, et la valeur retenue à côté : « Format · 100 × 100 cm ». */
@@ -57,13 +59,14 @@ export function SizePicker({
   onChange,
   custom,
   customActive = false,
+  scope = '',
 }: PickerProps & { custom?: ReactNode; customActive?: boolean }) {
   return (
     <fieldset className="option">
       <Legend option={option} choice={choice} locale={locale} custom={customActive} />
       <div className="size-grid">
         {option.values.map((value) => {
-          const id = `opt-${option.id}-${value.id}`;
+          const id = `${scope}opt-${option.id}-${value.id}`;
           const selected = !customActive && choice[option.id] === value.id;
           const price = unitPrice(product, { ...choice, [option.id]: value.id });
           return (
@@ -71,7 +74,7 @@ export function SizePicker({
               <input
                 id={id}
                 type="radio"
-                name={`option-${option.id}`}
+                name={`${scope}option-${option.id}`}
                 value={value.id}
                 checked={selected}
                 onChange={() => onChange(option.id, value.id)}
@@ -101,7 +104,7 @@ export function FramePicker({
   onChange,
   sizeId,
   scope = '',
-}: PickerProps & { sizeId?: string; /** Préfixe des id/name : la fiche affiche ce choix deux fois (téléphone, ordinateur). */ scope?: string }) {
+}: PickerProps & { sizeId?: string }) {
   const showExtras = product.price > 0;
   return (
     <fieldset className="option option--frames">
@@ -137,14 +140,14 @@ export function FramePicker({
 }
 
 /** Tout autre choix : de simples puces. */
-export default function OptionPicker({ product, option, locale, choice, onChange, sizeId }: PickerProps & { sizeId?: string }) {
+export default function OptionPicker({ product, option, locale, choice, onChange, sizeId, scope = '' }: PickerProps & { sizeId?: string }) {
   const showExtras = product.price > 0;
   return (
     <fieldset className="option">
       <Legend option={option} choice={choice} locale={locale} />
       <div className="option__values">
         {option.values.map((value) => {
-          const id = `opt-${option.id}-${value.id}`;
+          const id = `${scope}opt-${option.id}-${value.id}`;
           const selected = choice[option.id] === value.id;
           const extra = valueExtra(option, value, sizeId);
           return (
@@ -152,7 +155,7 @@ export default function OptionPicker({ product, option, locale, choice, onChange
               <input
                 id={id}
                 type="radio"
-                name={`option-${option.id}`}
+                name={`${scope}option-${option.id}`}
                 value={value.id}
                 checked={selected}
                 onChange={() => onChange(option.id, value.id)}

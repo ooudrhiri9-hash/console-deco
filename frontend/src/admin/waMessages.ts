@@ -9,6 +9,21 @@
  * commandes passées sur /en.
  */
 import type { Order } from './types';
+import { site } from '@/config/site';
+import { routes } from '@/lib/routes';
+
+/**
+ * Le lien personnel « Modifier ma commande » ('' sans clé). Adresse publique
+ * du site, pas celle de l'admin : le client l'ouvre sur maisondeco.ma.
+ */
+export function editUrl(o: Order): string {
+  if (!o.editKey) return '';
+  return `${site.url}${routes.orderEdit(o.locale === 'en' ? 'en' : 'fr')}?ref=${o.reference}&cle=${o.editKey}`;
+}
+
+/** Le lien ne sert que tant que la commande peut encore changer (même règle que l'API). */
+export const linkActive = (o: Order): boolean =>
+  o.channel !== 'whatsapp' && !o.forcelog?.trackingNumber && ['nouvelle', 'confirmee'].includes(o.status);
 
 /** Numéro marocain -> chiffres attendus par wa.me : 06 12… -> 212612… ; '' si inutilisable. */
 export function waNumber(raw: string): string {
@@ -35,6 +50,7 @@ function items(o: Order, en: boolean) {
 export function confirmMessage(o: Order): string {
   const name = firstName(o);
   const where = [o.customer.city, o.customer.address].filter(Boolean).join(' — ');
+  const link = linkActive(o) ? editUrl(o) : '';
   if (o.locale === 'en') {
     return [
       `Hello ${name},`,
@@ -47,6 +63,7 @@ export function confirmMessage(o: Order): string {
       `Delivery: ${where}`,
       '',
       'Could you confirm your order?',
+      ...(link ? ['', 'A mistake (product, size, frame, address)? You can correct it here:', link] : []),
     ].join('\n');
   }
   return [
@@ -60,6 +77,7 @@ export function confirmMessage(o: Order): string {
     `Livraison : ${where}`,
     '',
     'Pouvez-vous nous confirmer votre commande ?',
+    ...(link ? ['', 'Une erreur (produit, format, cadre, adresse) ? Vous pouvez la corriger ici :', link] : []),
   ].join('\n');
 }
 

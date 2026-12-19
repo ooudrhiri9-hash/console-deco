@@ -15,6 +15,7 @@ import type { Category, Product } from '@/types';
  *   /commande/                /en/checkout/
  *   /favoris/                 /en/favorites/
  *   /merci/                   /en/thank-you/
+ *   /modifier-ma-commande/    /en/edit-my-order/
  */
 const segment = {
   products: { fr: 'produits', en: 'products' },
@@ -27,6 +28,8 @@ const segment = {
   favorites: { fr: 'favoris', en: 'favorites' },
   /** Page de remerciement, après une commande envoyée. */
   thanks: { fr: 'merci', en: 'thank-you' },
+  /** Lien personnel envoyé au client pour corriger sa commande (?ref=…&cle=…). */
+  orderEdit: { fr: 'modifier-ma-commande', en: 'edit-my-order' },
 } as const;
 
 const base = (locale: Locale) => localePrefix[locale];
@@ -53,6 +56,7 @@ export const routes = {
   checkout: (l: Locale) => `${base(l)}/${segment.checkout[l]}/`,
   favorites: (l: Locale) => `${base(l)}/${segment.favorites[l]}/`,
   thanks: (l: Locale) => `${base(l)}/${segment.thanks[l]}/`,
+  orderEdit: (l: Locale) => `${base(l)}/${segment.orderEdit[l]}/`,
 };
 
 /** Category slug -> category, for a given locale (used by generateStaticParams). */
@@ -79,7 +83,7 @@ export function alternates(
 
 /* -------------------------------------------------------------------------- */
 
-const SEGMENT_KEYS = ['products', 'contact', 'about', 'cart', 'checkout', 'favorites', 'thanks'] as const;
+const SEGMENT_KEYS = ['products', 'contact', 'about', 'cart', 'checkout', 'favorites', 'thanks', 'orderEdit'] as const;
 type SegmentKey = (typeof SEGMENT_KEYS)[number];
 
 /** Reverse lookup: a URL segment in any locale -> its logical key. */

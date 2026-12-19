@@ -9,6 +9,7 @@ export default function robots(): MetadataRoute.Robots {
   const disallow = [
     '/panier/', '/commande/', '/en/cart/', '/en/checkout/', '/admin/',
     '/favoris/', '/en/favorites/', '/merci/', '/en/thank-you/',
+    '/modifier-ma-commande/', '/en/edit-my-order/',
     // Client-rendered fallback sheets: same piece as a real product page once
     // the site is rebuilt, so they must never compete with it in the index.
     '/produits/piece/', '/en/products/item/',

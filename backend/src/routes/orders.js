@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { requireAdmin, throttle } from '../auth.js';
 import { store } from '../store/index.js';
-import { buildOrder, STATUSES } from '../lib/order.js';
+import { buildOrder, priceItems, STATUSES } from '../lib/order.js';
+import {
+  clientEditBlocked, editKey, editPatch, editTotals, keepAgreedPrices, publicOrder, validEditKey,
+} from '../lib/orderEdit.js';
 import { clean, int, reference } from '../lib/text.js';
 import { readSettings } from '../lib/settings.js';
 import { sendOrderConfirmation, whatsappEnabled } from '../lib/whatsapp.js';
@@ -67,6 +70,70 @@ orderRoutes.post('/orders', throttle({ tries: 6, windowMs: 60_000 }), async (req
     if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
   }
 });
+
+/**
+ * Public, with the order's personal key (?cle=…): the customer's
+ * « Modifier ma commande » page. GET reads the order, POST …/quote prices the
+ * changes, PUT saves them. Allowed while the order is « nouvelle » or
+ * « confirmée » and no Forcelog parcel exists. A change sends the order back to
+ * « nouvelle » and flags it (`clientEditedAt`): the workshop confirms the new
+ * total before shipping.
+ */
+async function orderForKey(req, res) {
+  const order = await store.orders.get(clean(req.params.reference, 20).toUpperCase());
+  if (!order || !validEditKey(order.reference, req.query.cle)) {
+    res.status(404).json({ error: 'Lien invalide ou expiré.' });
+    return null;
+  }
+  return order;
+}
+
+orderRoutes.get('/orders/:reference/edit', throttle({ tries: 30, windowMs: 60_000 }), async (req, res) => {
+  try {
+    const order = await orderForKey(req, res);
+    if (order) res.json({ order: publicOrder(order) });
+  } catch (e) {
+    console.error('[order edit GET]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+/** The new totals, computed exactly as the save will compute them. */
+orderRoutes.post('/orders/:reference/edit/quote', throttle({ tries: 60, windowMs: 60_000 }), async (req, res) => {
+  try {
+    const order = await orderForKey(req, res);
+    if (!order) return;
+    const [catalogue, settings] = await Promise.all([store.products.all(), readSettings()]);
+    const fresh = priceItems(req.body?.items, catalogue);
+    if (fresh.error) return void res.status(400).json({ error: fresh.error });
+    const priced = keepAgreedPrices(fresh, order);
+    res.json({ ...editTotals(priced.items, order, settings), quoteOnly: priced.quoteOnly, rejected: priced.rejected });
+  } catch (e) {
+    console.error('[order edit quote]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+// Same lock as the Forcelog buttons: a parcel can't be created from the old
+// version of the order while the customer is saving the new one.
+orderRoutes.put('/orders/:reference/edit', throttle({ tries: 10, windowMs: 60_000 }), (req, res) => withOrderLock(clean(req.params.reference, 20).toUpperCase(), async () => {
+  try {
+    const order = await orderForKey(req, res);
+    if (!order) return;
+    if (clientEditBlocked(order)) {
+      return void res.status(409).json({ error: 'Cette commande ne peut plus être modifiée en ligne : contactez-nous sur WhatsApp.', order: publicOrder(order) });
+    }
+    const [catalogue, settings] = await Promise.all([store.products.all(), readSettings()]);
+    const result = editPatch(order, req.body, catalogue, settings);
+    if (result.error) return void res.status(400).json({ error: result.error });
+    const updated = await store.orders.update(order.reference, result.patch);
+    console.log('[order] %s modifiée par le client — %d → %d DH', order.reference, order.total, updated.total);
+    res.json({ ok: true, order: publicOrder(updated) });
+  } catch (e) {
+    console.error('[order edit PUT]', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+}));
 
 /**
  * Sends the order to Meta's Conversions API and records the outcome on the
@@ -477,7 +544,11 @@ adminOrderRoutes.get('/orders', requireAdmin, async (req, res) => {
         .some((v) => String(v ?? '').toLowerCase().includes(search)));
     }
 
-    res.json({ orders, statuses: STATUSES });
+    // The key of each customer's « Modifier ma commande » link (website orders only).
+    res.json({
+      orders: orders.map((o) => (o.channel === 'whatsapp' ? o : { ...o, editKey: editKey(o.reference) })),
+      statuses: STATUSES,
+    });
   } catch (e) {
     console.error('[orders GET]', e);
     res.status(500).json({ error: 'Erreur serveur' });

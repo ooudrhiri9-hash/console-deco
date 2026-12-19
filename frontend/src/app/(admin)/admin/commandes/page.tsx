@@ -6,7 +6,65 @@ import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
 import { codesOf, MAX_COD, parcelsOf, splitCod } from '@/admin/parcels';
 import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
-import { confirmLink } from '@/admin/waMessages';
+import { confirmLink, editUrl, linkActive, waNumber } from '@/admin/waMessages';
+
+/**
+ * Le lien personnel « Modifier ma commande » : le client corrige lui-même
+ * produit, format, cadre, quantités et adresse. Actif tant que la commande est
+ * « nouvelle » ou « confirmée » et sans colis Forcelog.
+ */
+function ClientEditLink({ order }: { order: Order }) {
+  const [copied, setCopied] = useState(false);
+  const url = editUrl(order);
+  if (!url) return null;
+  const first = String(order.customer.name || '').trim().split(/\s+/)[0] || '';
+  const message = order.locale === 'en'
+    ? `Hello ${first}, here is the link to change your Maison Déco order ${order.reference} (product, size, frame, quantity, address):\n${url}`
+    : `Bonjour ${first}, voici le lien pour modifier votre commande Maison Déco ${order.reference} (produit, format, cadre, quantité, adresse) :\n${url}`;
+  const to = waNumber(order.customer.phone);
+  return (
+    <div className="adm-fl">
+      <h3 className="adm-legend">Lien de modification pour le client</h3>
+      {linkActive(order) ? (
+        <div className="adm-row">
+          <input
+            readOnly
+            aria-label="Lien de modification"
+            value={url}
+            style={{ flex: '1 1 320px' }}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <button
+            type="button"
+            className="adm-btn"
+            onClick={() => navigator.clipboard?.writeText(url).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+            })}
+          >
+            {copied ? 'Copié ✓' : 'Copier le lien'}
+          </button>
+          {to && (
+            <a
+              className="adm-btn adm-btn--wa"
+              href={`https://api.whatsapp.com/send/?phone=${to}&text=${encodeURIComponent(message)}&type=phone_number&app_absent=0`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Envoyer sur WhatsApp
+            </a>
+          )}
+        </div>
+      ) : (
+        <p className="adm-small adm-muted" style={{ margin: 0 }}>
+          {order.forcelog?.trackingNumber
+            ? 'Inactif : un colis Forcelog existe. Annulez-le (ci-dessus) pour que le client puisse modifier sa commande.'
+            : 'Inactif : seule une commande « nouvelle » ou « confirmée » se modifie en ligne.'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Ouvre WhatsApp sur la conversation du client, le message de confirmation
@@ -358,13 +416,17 @@ function OrdersView() {
       .catch(() => {}); // sans photos, la page reste utilisable
   }, []);
 
+  // La clé du lien client n'est donnée que par la liste : on la garde.
+  const replace = (saved: Order) =>
+    setOrders((list) => list.map((o) => (o.reference === saved.reference ? { ...saved, editKey: saved.editKey ?? o.editKey } : o)));
+
   async function setOrderStatus(order: Order, next: OrderStatus, adminNote?: string) {
     try {
       const { order: saved } = await api<{ order: Order }>(`/api/admin/orders/${order.reference}`, {
         method: 'PATCH',
         body: { status: next, adminNote: adminNote ?? order.adminNote ?? '' },
       });
-      setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
+      replace(saved);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Modification impossible.');
     }
@@ -376,7 +438,7 @@ function OrdersView() {
         `/api/admin/orders/${order.reference}/whatsapp`,
         { method: 'POST' },
       );
-      setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
+      replace(saved);
       setError('');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Envoi WhatsApp impossible.');
@@ -389,14 +451,12 @@ function OrdersView() {
         `/api/admin/orders/${order.reference}/meta`,
         { method: 'POST' },
       );
-      setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
+      replace(saved);
       setError(saved.capi?.purchase?.status === 'sent' ? '' : `Envoi à Meta échoué : ${saved.capi?.purchase?.error || 'raison inconnue'}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Envoi à Meta impossible.');
     }
   }
-
-  const replace = (saved: Order) => setOrders((list) => list.map((o) => (o.reference === saved.reference ? saved : o)));
 
   async function sendToForcelog(order: Order, city: string) {
     const parts = splitCod(order.total);
@@ -637,6 +697,11 @@ function Row({
           <WhatsAppBadge order={order} />
           <MetaBadge order={order} />
           <ForcelogBadge order={order} />
+          {order.clientEditedAt && (
+            <span className="adm-badge adm-badge--warn" title={`Le ${dateTime(order.clientEditedAt)}`}>
+              Modifiée par le client
+            </span>
+          )}
         </td>
         <td className="adm-num">
           <span className="adm-quick adm-quick--end">
@@ -820,6 +885,8 @@ function Row({
                 </p>
               )}
             </div>
+
+            <ClientEditLink order={order} />
 
             {order.forcelogCancelled?.map((c) => (
               <p key={c.trackingNumber} className="adm-small adm-muted" style={{ margin: '.4rem 0 0' }}>

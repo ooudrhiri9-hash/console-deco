@@ -28,7 +28,7 @@ export function moroccanPhone(raw) {
   return /^0[5-7]\d{8}$/.test(d) ? d : null;
 }
 
-function customer(raw = {}) {
+export function customer(raw = {}) {
   const c = {
     // Name, city, address and notes follow Forcelog's parcel limits
     // (RECEIVER 50, CITY 50, ADDRESS 100, COMMENT 100): what the customer
@@ -139,15 +139,11 @@ function chooseOptions(product, requested) {
 const packCustom = (d) => [d.width, d.depth, d.height].filter((n) => typeof n === 'number').join('x');
 
 /**
- * @param body      raw request body
- * @param catalogue array of stored products
- * @param settings  normalised shop settings (delivery threshold, flat rate)
+ * Les lignes demandées, relues et chiffrées au catalogue.
+ * @returns {{ error: string } | { items: object[], rejected: string[], quoteOnly: boolean }}
  */
-export function buildOrder(body = {}, catalogue = [], settings = {}) {
-  const who = customer(body.customer);
-  if (who.error) return { error: who.error };
-
-  const requested = Array.isArray(body.items) ? body.items.slice(0, MAX_LINES) : [];
+export function priceItems(rawItems, catalogue = []) {
+  const requested = Array.isArray(rawItems) ? rawItems.slice(0, MAX_LINES) : [];
   if (!requested.length) return { error: 'Le panier est vide.' };
 
   const bySku = new Map(catalogue.map((p) => [p.id, p]));
@@ -188,11 +184,31 @@ export function buildOrder(body = {}, catalogue = [], settings = {}) {
   }
 
   if (!items.length) return { error: 'Aucun article valide dans le panier.' };
+  return { items, rejected, quoteOnly };
+}
 
+/** Sous-total, livraison et total d'une liste de lignes chiffrées. */
+export function totalsFor(items, settings = {}) {
   const subtotal = items.reduce((n, l) => n + l.lineTotal, 0);
   const threshold = int(settings.freeShippingThreshold, { fallback: 0 });
   const flat = int(settings.shippingFlatRate, { fallback: 0 });
   const shipping = !flat || (threshold && subtotal >= threshold) ? 0 : flat;
+  return { subtotal, shipping, total: subtotal + shipping };
+}
+
+/**
+ * @param body      raw request body
+ * @param catalogue array of stored products
+ * @param settings  normalised shop settings (delivery threshold, flat rate)
+ */
+export function buildOrder(body = {}, catalogue = [], settings = {}) {
+  const who = customer(body.customer);
+  if (who.error) return { error: who.error };
+
+  const priced = priceItems(body.items, catalogue);
+  if (priced.error) return { error: priced.error };
+  const { items, rejected, quoteOnly } = priced;
+  const { subtotal, shipping, total } = totalsFor(items, settings);
 
   const locale = body.locale === 'en' ? 'en' : 'fr';
   const now = new Date().toISOString();
@@ -205,7 +221,7 @@ export function buildOrder(body = {}, catalogue = [], settings = {}) {
       items,
       subtotal,
       shipping,
-      total: subtotal + shipping,
+      total,
       // Only ever "cash on delivery" today; kept as a field so adding a card
       // processor later does not need a migration.
       payment: 'cod',

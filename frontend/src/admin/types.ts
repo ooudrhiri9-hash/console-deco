@@ -64,7 +64,7 @@ export type Order = {
     error?: string;
   };
   /** Set when the customer answered the confirmation themselves. */
-  confirmation?: { by: 'whatsapp'; result: OrderStatus; at: string };
+  confirmation?: { by: 'whatsapp'; result: OrderStatus; at: string } | null;
   /** 'whatsapp' = sale closed in a chat and typed in by hand; absent = website order. */
   channel?: 'whatsapp';
   /** « MD-XXXX » reference from the chat, when the customer clicked a site button. */
@@ -113,6 +113,12 @@ export type Order = {
   } | null;
   /** Parcels cancelled with « Annuler le colis Forcelog » (before a corrected resend). */
   forcelogCancelled?: (NonNullable<Order['forcelog']> & { cancelledAt: string })[];
+  /** Key of the customer's « Modifier ma commande » link (admin list only). */
+  editKey?: string;
+  /** Last time the customer changed the order through that link. */
+  clientEditedAt?: string;
+  /** Previous versions, one per change made by the customer. */
+  edits?: { at: string; customer: Order['customer']; items: OrderLine[]; total: number }[];
   createdAt: string;
   updatedAt: string;
 };
