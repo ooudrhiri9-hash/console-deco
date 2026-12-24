@@ -1,21 +1,23 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from '@/components/Link';
 import AdminShell from '@/admin/AdminShell';
 import { Thumb } from '@/admin/PrintPicker';
 import { api, ApiError } from '@/admin/client';
-import { HQ_ACCEPT, hqNameOf, uploadHq } from '@/admin/hqImages';
+import { HQ_ACCEPT, uploadHq } from '@/admin/hqImages';
 import type { AdminProduct } from '@/admin/types';
 
 /**
- * Images HQ : on voit la photo de chaque tableau, on lui donne son image en
- * haute qualité depuis cet ordinateur. Le nom du fichier n'a pas d'importance.
- * Les toiles attendues par des commandes viennent en premier ; dès l'envoi,
- * elles sont « prêtes » sur la page Impression.
+ * Images à faire : une commande confirmée arrive, son tableau n'a pas encore
+ * d'image pour l'imprimeur. Une ligne par toile, dans l'ordre du travail :
+ * photo et texte pour ChatGPT, upscaler, envoi de l'image finale. La toile
+ * devient alors « prête » sur la page Impression, pour toutes les commandes
+ * suivantes aussi. Les images déjà faites sont rangées en bas, fermées.
  */
 
 type HqItem = { name: string; code: string; panel: number; width: number; height: number; bytes: number; version: number };
-type Waiting = { reference: string; imageName: string; state: string; problem: string; sizeLabel: string };
+type Waiting = { reference: string; imageName: string; state: string; problem: string; sizeLabel: string; size: { w: number; h: number } | null };
 type Slot = {
   name: string; // « DUO-007_2 »
   code: string;
@@ -27,19 +29,48 @@ type Slot = {
   /** Commandes qui attendent cette image, avec leur format. */
   orders: string[];
   problem: string;
+  /** Taille imprimée, pour la forme demandée à ChatGPT. */
+  size: { w: number; h: number } | null;
 };
 type Progress = { text: string; bad?: boolean; busy?: boolean };
 
 const PANELS: Record<string, number> = { TAB: 1, TBR: 1, DUO: 2, TRI: 3 };
 const SIDE: Record<number, string[]> = { 2: ['gauche', 'droite'], 3: ['gauche', 'milieu', 'droite'] };
-const IS_IMAGE = /\.(jpe?g|png|webp|tiff?)$/i;
 const flat = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const base = (file: string) => file.replace(/\.jpe?g$/i, '');
-const PAGE = 60;
+const MAX = 40;
+
+/** Le texte à coller dans ChatGPT avec la photo du site (le tableau y est accroché dans une pièce). */
+function chatgptText(s: Slot): string {
+  const which = s.panels === 1 ? 'the painting' : `only the ${s.panel === 1 ? 'LEFT' : s.panel === s.panels ? 'RIGHT' : 'MIDDLE'} painting of the set of ${s.panels}`;
+  const [a, b] = s.size ? [Math.min(s.size.w, s.size.h), Math.max(s.size.w, s.size.h)] : [0, 0];
+  const shape = !a ? 'Output aspect ratio: the same as the painting in the photo.'
+    : a === b ? 'Output aspect ratio: square.'
+      : `Output aspect ratio: short side to long side = ${a}:${b}, in the same orientation (portrait or landscape) as in the photo, without stretching anything.`;
+  return `This photo shows a painting hanging in a room. Recreate ${which} as a clean, flat, high-resolution print file for a large canvas print. `
+    + 'Artwork only, seen straight on, filling the whole image edge to edge: no frame, no wall, no furniture, no shadow, no border. '
+    + 'Keep it IDENTICAL to the photo: same composition, same shapes in the same positions, same colours. Do not add, remove, move or invent anything. '
+    + `Only remove blur and noise, and render sharp, clean detail and natural canvas texture. ${shape} Use the highest resolution available.`;
+}
+
+/** La photo du site en JPEG, sous le code du tableau. */
+async function downloadPhoto(s: Slot) {
+  const res = await fetch(s.photo);
+  if (!res.ok) throw new Error();
+  const img = await createImageBitmap(await res.blob());
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  canvas.getContext('2d')!.drawImage(img, 0, 0);
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/jpeg', 0.95);
+  a.download = `${s.code}.jpg`;
+  a.click();
+}
 
 export default function ImagesHqPage() {
   return (
-    <AdminShell title="Images HQ">
+    <AdminShell title="Images à faire">
       <ImagesHqView />
     </AdminShell>
   );
@@ -54,8 +85,6 @@ function ImagesHqView() {
   /** La carte d'une image envoyée quitte la liste des attendues : la confirmation reste ici. */
   const [saved, setSaved] = useState('');
   const [query, setQuery] = useState('');
-  const [only, setOnly] = useState<'sans' | 'avec' | 'tous'>('sans');
-  const [limit, setLimit] = useState(PAGE);
 
   const refresh = useCallback(async () => {
     const [hq, print] = await Promise.all([
@@ -95,6 +124,7 @@ function ImagesHqView() {
         title: p?.name.fr || '', photo: p?.images?.[0] || '', hq: hqOf.get(name) || null,
         orders: [...new Set(w.map((x) => `${x.reference}${x.sizeLabel ? ` (${x.sizeLabel})` : ''}`))],
         problem: w.find((x) => !x.problem.startsWith('Image manquante'))?.problem || '',
+        size: w.find((x) => x.size)?.size || null,
       });
     };
     const tableaux = (products || []).filter((p) => /^(TAB|TBR|DUO|TRI)-\d{3}$/.test(p.id)).sort((a, b) => a.id.localeCompare(b.id));
@@ -108,11 +138,9 @@ function ImagesHqView() {
   }, [products, items, waiting]);
 
   const needed = slots.filter((s) => s.orders.length > 0);
-  const missing = slots.filter((s) => !s.hq).length;
+  const done = slots.filter((s) => s.hq);
   const q = flat(query.trim());
-  const shown = slots.filter((s) => (q
-    ? flat(`${s.code} ${s.title}`).includes(q)
-    : only === 'tous' || (only === 'avec') === Boolean(s.hq)));
+  const shown = q ? slots.filter((s) => flat(`${s.code} ${s.title}`).includes(q)) : done;
 
   const report = (name: string, p: Progress) => setProgress((cur) => ({ ...cur, [name]: p }));
 
@@ -136,156 +164,125 @@ function ImagesHqView() {
     setSaved('');
     if (!(await send(file, slot.name))) return;
     await reload();
-    setSaved(`Image de ${slot.name} enregistrée.`);
+    setSaved(`${slot.code}${slot.panels > 1 ? ` toile ${slot.panel}/${slot.panels}` : ''} : image enregistrée.`);
   }
 
   if (!products) return error ? <p className="adm-alert adm-alert--err">{error}</p> : <p className="adm-muted">Chargement…</p>;
 
-  const card = (s: Slot) => <SlotCard key={s.name} slot={s} progress={progress[s.name]} onFile={(f) => take(s, f)} />;
   return (
     <div className="adm-stack">
       {error && <p className="adm-alert adm-alert--err">{error}</p>}
+      {saved && <p role="status" className="adm-alert adm-alert--ok">{saved} <Link href="/admin/impression/">Voir la page Impression</Link></p>}
 
-      <div className="adm-card">
-        <h2 className="adm-legend">Attendues par des commandes ({needed.length})</h2>
-        {saved && <p role="status" className="adm-alert adm-alert--ok" style={{ marginBottom: '.9rem' }}>{saved}</p>}
-        {needed.length ? (
-          <>
-            <p className="adm-muted" style={{ marginBottom: '.9rem' }}>
-              Cliquez sur « Choisir l’image » sous la bonne photo, ou glissez le fichier dessus. Le nom du fichier n’a pas d’importance.
-            </p>
-            <div className="adm-hq">{needed.map(card)}</div>
-          </>
-        ) : <p className="adm-muted">Toutes les commandes à imprimer ont leur image.</p>}
-      </div>
+      {needed.length ? (
+        <>
+          <p>
+            <strong>{needed.length} image(s) à faire</strong> pour les commandes confirmées. Chaque image se fait une seule fois : elle sert ensuite à toutes les commandes du même tableau.
+          </p>
+          {needed.map((s) => <Todo key={s.name} slot={s} progress={progress[s.name]} onFile={(f) => take(s, f)} />)}
+        </>
+      ) : <p className="adm-alert adm-alert--ok">Rien à faire : toutes les commandes confirmées ont leur image.</p>}
 
-      <div className="adm-card">
-        <h2 className="adm-legend">Tous les tableaux</h2>
-        <div className="adm-row" style={{ marginBottom: '.9rem' }}>
-          <label className="adm-field">
-            <span>Chercher</span>
-            <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} placeholder="Code ou nom" />
-          </label>
-          <label className="adm-field">
-            <span>Afficher</span>
-            <select value={only} disabled={Boolean(q)} onChange={(e) => { setOnly(e.target.value as typeof only); setLimit(PAGE); }}>
-              <option value="sans">Sans image HQ ({missing})</option>
-              <option value="avec">Avec image HQ ({slots.length - missing})</option>
-              <option value="tous">Tous ({slots.length})</option>
-            </select>
-          </label>
+      <details className="adm-card">
+        <summary className="adm-hq__more">Images déjà faites ({done.length})</summary>
+        <label className="adm-field" style={{ margin: '.9rem 0' }}>
+          <span>Chercher un tableau, même sans commande</span>
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Code ou nom" />
+        </label>
+        <div className="adm-hq">
+          {shown.slice(0, MAX).map((s) => <Done key={s.name} slot={s} progress={progress[s.name]} onFile={(f) => take(s, f)} />)}
         </div>
-        <div className="adm-hq">{shown.slice(0, limit).map(card)}</div>
         {!shown.length && <p className="adm-muted">Aucun tableau trouvé.</p>}
-        {shown.length > limit && (
-          <button type="button" className="adm-btn" style={{ marginTop: '.9rem' }} onClick={() => setLimit(limit + PAGE)}>
-            Afficher plus ({shown.length - limit})
-          </button>
-        )}
-      </div>
-
-      <Bulk have={new Set(items.map((i) => base(i.name).toUpperCase()))} send={send} onDone={reload} />
+        {shown.length > MAX && <p className="adm-muted" style={{ marginTop: '.7rem' }}>{shown.length - MAX} autre(s) : précisez la recherche.</p>}
+      </details>
     </div>
   );
 }
 
-function SlotCard({ slot: s, progress, onFile }: { slot: Slot; progress?: Progress; onFile: (f: File | undefined) => void }) {
+type RowProps = { slot: Slot; progress?: Progress; onFile: (f: File | undefined) => void };
+
+const canvasName = (s: Slot) => (s.panels > 1 ? `, toile de ${SIDE[s.panels][s.panel - 1]}` : s.panel > 1 ? `, variante ${s.panel}` : '');
+
+/** Une image à faire : la photo, la commande, et les trois étapes. */
+function Todo({ slot: s, progress, onFile }: RowProps) {
   const [over, setOver] = useState(false);
-  const busy = Boolean(progress?.busy);
+  const [note, setNote] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(chatgptText(s));
+      setNote('Texte copié : collez-le dans ChatGPT avec la photo.');
+    } catch {
+      setNote('Copie impossible dans ce navigateur.');
+    }
+  }
   return (
-    <div
-      className={`adm-hq__card${over ? ' is-over' : ''}`}
+    <section
+      className={`adm-card adm-todo${over ? ' is-over' : ''}`}
+      aria-label={s.name}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]); }}
     >
-      <div className="adm-hq__pics">
-        <figure>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <span className="adm-pick__thumb">{s.photo && <img src={s.photo} alt="" loading="lazy" />}</span>
-          <figcaption>Photo du site</figcaption>
-        </figure>
-        <figure>
-          {s.hq ? <Thumb key={s.hq.version} item={s.hq} /> : <span className="adm-pick__thumb adm-hq__none">Pas d’image</span>}
-          <figcaption>{s.hq ? `HQ ${s.hq.width} × ${s.hq.height}` : 'HQ'}</figcaption>
-        </figure>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {s.photo ? <img className="adm-todo__photo" src={s.photo} alt="" loading="lazy" /> : <span className="adm-todo__photo" />}
+      <div className="adm-todo__body">
+        <h2>{s.code}{canvasName(s)}</h2>
+        <p className="adm-muted">{s.title}</p>
+        <p className="adm-small">Commande {s.orders.join(', ')}</p>
+        {s.problem && <p className="adm-small adm-hq__bad">{s.problem} : refaites-la plus grande.</p>}
+        <ol className="adm-todo__steps">
+          <li>
+            <span>Donnez la photo et le texte à ChatGPT</span>
+            <span className="adm-row">
+              <button type="button" className="adm-btn" disabled={!s.photo} onClick={() => downloadPhoto(s).then(() => setNote('Photo téléchargée.'), () => setNote('Téléchargement impossible.'))}>Télécharger la photo</button>
+              <button type="button" className="adm-btn" onClick={copy}>Copier le texte</button>
+            </span>
+            {note && <small role="status">{note}</small>}
+          </li>
+          <li><span>Passez le résultat dans l’upscaler</span></li>
+          <li>
+            <span>Envoyez l’image finale ici</span>
+            <FileButton slot={s} busy={progress?.busy} label="Envoyer l’image finale" primary onFile={onFile} />
+            <Status progress={progress} />
+          </li>
+        </ol>
       </div>
+    </section>
+  );
+}
+
+/** Une image déjà faite, ou un tableau cherché par son code. */
+function Done({ slot: s, progress, onFile }: RowProps) {
+  return (
+    <div className="adm-hq__card">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {s.hq ? <Thumb key={s.hq.version} item={s.hq} /> : <span className="adm-pick__thumb">{s.photo && <img src={s.photo} alt="" loading="lazy" />}</span>}
       <div>
-        <strong>{s.code}</strong>
-        {s.panels > 1 && ` · toile ${s.panel}/${s.panels} (${SIDE[s.panels][s.panel - 1]})`}
-        {s.panels === 1 && s.panel > 1 && ` · variante ${s.panel}`}
+        <strong>{s.code}</strong>{canvasName(s)}
         <div className="adm-small adm-muted">{s.title}</div>
-        {s.orders.length > 0 && <div className="adm-small">{s.orders.join(', ')}</div>}
-        {s.problem && <div className="adm-small adm-hq__bad">{s.problem}</div>}
+        <div className={`adm-small ${s.hq ? 'adm-hq__ok' : 'adm-muted'}`}>{s.hq ? 'Image faite' : 'Pas encore faite'}</div>
       </div>
-      <label className={`adm-btn adm-btn--sm adm-hq__btn${s.hq && !s.problem ? '' : ' adm-btn--primary'}${busy ? ' is-busy' : ''}`}>
-        {s.hq ? 'Remplacer l’image' : 'Choisir l’image'}
-        <input
-          type="file"
-          accept={HQ_ACCEPT}
-          disabled={busy}
-          aria-label={`Image HQ de ${s.name}`}
-          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; onFile(f); }}
-        />
-      </label>
-      {progress && <div role="status" className={`adm-small ${progress.bad ? 'adm-hq__bad' : 'adm-hq__ok'}`}>{progress.text}</div>}
+      <FileButton slot={s} busy={progress?.busy} label={s.hq ? 'Remplacer' : 'Envoyer l’image finale'} onFile={onFile} />
+      <Status progress={progress} />
     </div>
   );
 }
 
-/** Un dossier entier : ici, c'est le nom du fichier qui dit de quel tableau il s'agit. */
-function Bulk({ have, send, onDone }: { have: Set<string>; send: (f: File, name: string) => Promise<boolean>; onDone: () => Promise<void> }) {
-  const [msg, setMsg] = useState('');
-  const [sending, setSending] = useState(false);
-  const folder = useRef<HTMLInputElement>(null);
+const Status = ({ progress }: { progress?: Progress }) => (progress
+  ? <div role="status" className={`adm-small ${progress.bad ? 'adm-hq__bad' : 'adm-hq__ok'}`}>{progress.text}</div>
+  : null);
 
-  // « Choisir un dossier » : attribut que React ne connaît pas.
-  useEffect(() => { folder.current?.setAttribute('webkitdirectory', ''); }, []);
-
-  async function sendAll(files: File[]) {
-    const images = files.filter((f) => IS_IMAGE.test(f.name));
-    if (!images.length) return void setMsg('Aucune image ici.');
-    const byName = new Map<string, File>();
-    const unknown: string[] = [];
-    const twice: string[] = [];
-    let kept = 0;
-    for (const f of images) {
-      const name = hqNameOf(f.webkitRelativePath || f.name);
-      if (!name) unknown.push(f.name);
-      else if (byName.has(name)) twice.push(f.name);
-      else if (have.has(name)) kept += 1;
-      else byName.set(name, f);
-    }
-    setSending(true);
-    let done = 0;
-    let at = 0;
-    const failed: string[] = [];
-    for (const [name, f] of byName) {
-      at += 1;
-      setMsg(`Envoi ${at}/${byName.size} : ${f.name}…`);
-      if (await send(f, name)) done += 1; else failed.push(f.name);
-    }
-    const some = (list: string[]) => `${list.slice(0, 5).join(', ')}${list.length > 5 ? '…' : ''}`;
-    setMsg([
-      `${done} image(s) ajoutée(s).`,
-      kept ? `${kept} déjà en ligne, non renvoyée(s).` : '',
-      twice.length ? `${twice.length} en double, ignorée(s) : ${some(twice)}.` : '',
-      unknown.length ? `${unknown.length} sans code de tableau dans le nom, ignorée(s) : ${some(unknown)}. Envoyez-les sous la photo du tableau.` : '',
-      failed.length ? `${failed.length} refusée(s) : ${some(failed)}.` : '',
-    ].filter(Boolean).join(' '));
-    setSending(false);
-    await onDone();
-  }
-
+function FileButton({ slot, busy = false, label, primary = false, onFile }: { slot: Slot; busy?: boolean; label: string; primary?: boolean; onFile: (f: File | undefined) => void }) {
   return (
-    <div className="adm-card">
-      <h2 className="adm-legend">Envoyer un dossier entier</h2>
-      <p className="adm-muted">Seulement si le nom des fichiers contient le code : TAB-028.jpg, DUO-007_1.png, DUO-007_2.png. Les images déjà en ligne ne sont pas remplacées.</p>
-      <label className="adm-field" style={{ marginTop: '.7rem' }}>
-        <span>Dossier de cet ordinateur</span>
-        <input ref={folder} type="file" multiple disabled={sending} style={{ maxWidth: '100%' }} onChange={(e) => { const l = Array.from(e.target.files || []); e.target.value = ''; if (l.length) sendAll(l); }} />
-      </label>
-      {msg && <p role="status" className="adm-small" style={{ marginTop: '.5rem' }}>{msg}</p>}
-    </div>
+    <label className={`adm-btn adm-hq__btn${primary ? ' adm-btn--primary' : ''}${busy ? ' is-busy' : ''}`}>
+      {label}
+      <input
+        type="file"
+        accept={HQ_ACCEPT}
+        disabled={busy}
+        aria-label={`Image finale de ${slot.name}`}
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; onFile(f); }}
+      />
+    </label>
   );
 }
