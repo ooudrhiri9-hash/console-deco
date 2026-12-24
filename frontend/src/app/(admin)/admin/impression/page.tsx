@@ -348,7 +348,7 @@ function ImpressionView() {
         <div className="adm-card">
           <h2 className="adm-h" style={{ margin: 0 }}>Images manquantes</h2>
           <p style={{ margin: '.4rem 0 .7rem' }}>{missing.join(', ')}</p>
-          <Link href="/admin/images-hq/" className="adm-btn adm-btn--primary">Faire ces images</Link>
+          <Link href="/admin/images-hq/" className="adm-btn adm-btn--primary">Envoyer ces images</Link>
         </div>
       )}
     </div>

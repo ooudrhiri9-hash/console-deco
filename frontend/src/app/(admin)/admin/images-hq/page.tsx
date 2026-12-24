@@ -9,15 +9,15 @@ import { HQ_ACCEPT, uploadHq } from '@/admin/hqImages';
 import type { AdminProduct } from '@/admin/types';
 
 /**
- * Images à faire : une commande confirmée arrive, son tableau n'a pas encore
- * d'image pour l'imprimeur. Une ligne par toile, dans l'ordre du travail :
- * photo et texte pour ChatGPT, upscaler, envoi de l'image finale. La toile
- * devient alors « prête » sur la page Impression, pour toutes les commandes
- * suivantes aussi. Les images déjà faites sont rangées en bas, fermées.
+ * Images à envoyer : les tableaux des commandes confirmées qui n'ont pas encore
+ * leur image haute qualité. L'associé a ces images sur son ordinateur : un
+ * bouton par toile, il choisit le fichier, quel que soit son nom. La toile
+ * devient « prête » sur la page Impression, pour les commandes suivantes aussi.
+ * Les images déjà envoyées sont rangées en bas, fermées.
  */
 
 type HqItem = { name: string; code: string; panel: number; width: number; height: number; bytes: number; version: number };
-type Waiting = { reference: string; imageName: string; state: string; problem: string; sizeLabel: string; size: { w: number; h: number } | null };
+type Waiting = { reference: string; imageName: string; state: string; problem: string; sizeLabel: string };
 type Slot = {
   name: string; // « DUO-007_2 »
   code: string;
@@ -29,8 +29,6 @@ type Slot = {
   /** Commandes qui attendent cette image, avec leur format. */
   orders: string[];
   problem: string;
-  /** Taille imprimée, pour la forme demandée à ChatGPT. */
-  size: { w: number; h: number } | null;
 };
 type Progress = { text: string; bad?: boolean; busy?: boolean };
 
@@ -40,37 +38,9 @@ const flat = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u
 const base = (file: string) => file.replace(/\.jpe?g$/i, '');
 const MAX = 40;
 
-/** Le texte à coller dans ChatGPT avec la photo du site (le tableau y est accroché dans une pièce). */
-function chatgptText(s: Slot): string {
-  const which = s.panels === 1 ? 'the painting' : `only the ${s.panel === 1 ? 'LEFT' : s.panel === s.panels ? 'RIGHT' : 'MIDDLE'} painting of the set of ${s.panels}`;
-  const [a, b] = s.size ? [Math.min(s.size.w, s.size.h), Math.max(s.size.w, s.size.h)] : [0, 0];
-  const shape = !a ? 'Output aspect ratio: the same as the painting in the photo.'
-    : a === b ? 'Output aspect ratio: square.'
-      : `Output aspect ratio: short side to long side = ${a}:${b}, in the same orientation (portrait or landscape) as in the photo, without stretching anything.`;
-  return `This photo shows a painting hanging in a room. Recreate ${which} as a clean, flat, high-resolution print file for a large canvas print. `
-    + 'Artwork only, seen straight on, filling the whole image edge to edge: no frame, no wall, no furniture, no shadow, no border. '
-    + 'Keep it IDENTICAL to the photo: same composition, same shapes in the same positions, same colours. Do not add, remove, move or invent anything. '
-    + `Only remove blur and noise, and render sharp, clean detail and natural canvas texture. ${shape} Use the highest resolution available.`;
-}
-
-/** La photo du site en JPEG, sous le code du tableau. */
-async function downloadPhoto(s: Slot) {
-  const res = await fetch(s.photo);
-  if (!res.ok) throw new Error();
-  const img = await createImageBitmap(await res.blob());
-  const canvas = document.createElement('canvas');
-  canvas.width = img.width;
-  canvas.height = img.height;
-  canvas.getContext('2d')!.drawImage(img, 0, 0);
-  const a = document.createElement('a');
-  a.href = canvas.toDataURL('image/jpeg', 0.95);
-  a.download = `${s.code}.jpg`;
-  a.click();
-}
-
 export default function ImagesHqPage() {
   return (
-    <AdminShell title="Images à faire">
+    <AdminShell title="Images à envoyer">
       <ImagesHqView />
     </AdminShell>
   );
@@ -124,7 +94,6 @@ function ImagesHqView() {
         title: p?.name.fr || '', photo: p?.images?.[0] || '', hq: hqOf.get(name) || null,
         orders: [...new Set(w.map((x) => `${x.reference}${x.sizeLabel ? ` (${x.sizeLabel})` : ''}`))],
         problem: w.find((x) => !x.problem.startsWith('Image manquante'))?.problem || '',
-        size: w.find((x) => x.size)?.size || null,
       });
     };
     const tableaux = (products || []).filter((p) => /^(TAB|TBR|DUO|TRI)-\d{3}$/.test(p.id)).sort((a, b) => a.id.localeCompare(b.id));
@@ -177,14 +146,16 @@ function ImagesHqView() {
       {needed.length ? (
         <>
           <p>
-            <strong>{needed.length} image(s) à faire</strong> pour les commandes confirmées. Chaque image se fait une seule fois : elle sert ensuite à toutes les commandes du même tableau.
+            <strong>{needed.length} image(s) à envoyer</strong> pour les commandes confirmées. Cliquez sur « Choisir l’image », puis prenez le fichier sur votre ordinateur. Son nom n’a pas d’importance.
           </p>
-          {needed.map((s) => <Todo key={s.name} slot={s} progress={progress[s.name]} onFile={(f) => take(s, f)} />)}
+          <div className="adm-hq adm-hq--todo">
+            {needed.map((s) => <Todo key={s.name} slot={s} progress={progress[s.name]} onFile={(f) => take(s, f)} />)}
+          </div>
         </>
-      ) : <p className="adm-alert adm-alert--ok">Rien à faire : toutes les commandes confirmées ont leur image.</p>}
+      ) : <p className="adm-alert adm-alert--ok">Rien à envoyer : toutes les commandes confirmées ont leur image.</p>}
 
       <details className="adm-card">
-        <summary className="adm-hq__more">Images déjà faites ({done.length})</summary>
+        <summary className="adm-hq__more">Images déjà envoyées ({done.length})</summary>
         <label className="adm-field" style={{ margin: '.9rem 0' }}>
           <span>Chercher un tableau, même sans commande</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Code ou nom" />
@@ -203,55 +174,32 @@ type RowProps = { slot: Slot; progress?: Progress; onFile: (f: File | undefined)
 
 const canvasName = (s: Slot) => (s.panels > 1 ? `, toile de ${SIDE[s.panels][s.panel - 1]}` : s.panel > 1 ? `, variante ${s.panel}` : '');
 
-/** Une image à faire : la photo, la commande, et les trois étapes. */
+/** Une image à envoyer : la photo du site pour reconnaître le tableau, la commande, un bouton. */
 function Todo({ slot: s, progress, onFile }: RowProps) {
   const [over, setOver] = useState(false);
-  const [note, setNote] = useState('');
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(chatgptText(s));
-      setNote('Texte copié : collez-le dans ChatGPT avec la photo.');
-    } catch {
-      setNote('Copie impossible dans ce navigateur.');
-    }
-  }
   return (
     <section
-      className={`adm-card adm-todo${over ? ' is-over' : ''}`}
+      className={`adm-hq__card${over ? ' is-over' : ''}`}
       aria-label={s.name}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]); }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {s.photo ? <img className="adm-todo__photo" src={s.photo} alt="" loading="lazy" /> : <span className="adm-todo__photo" />}
-      <div className="adm-todo__body">
-        <h2>{s.code}{canvasName(s)}</h2>
-        <p className="adm-muted">{s.title}</p>
-        <p className="adm-small">Commande {s.orders.join(', ')}</p>
-        {s.problem && <p className="adm-small adm-hq__bad">{s.problem} : refaites-la plus grande.</p>}
-        <ol className="adm-todo__steps">
-          <li>
-            <span>Donnez la photo et le texte à ChatGPT</span>
-            <span className="adm-row">
-              <button type="button" className="adm-btn" disabled={!s.photo} onClick={() => downloadPhoto(s).then(() => setNote('Photo téléchargée.'), () => setNote('Téléchargement impossible.'))}>Télécharger la photo</button>
-              <button type="button" className="adm-btn" onClick={copy}>Copier le texte</button>
-            </span>
-            {note && <small role="status">{note}</small>}
-          </li>
-          <li><span>Passez le résultat dans l’upscaler</span></li>
-          <li>
-            <span>Envoyez l’image finale ici</span>
-            <FileButton slot={s} busy={progress?.busy} label="Envoyer l’image finale" primary onFile={onFile} />
-            <Status progress={progress} />
-          </li>
-        </ol>
+      <span className="adm-pick__thumb">{s.photo && <img src={s.photo} alt="" loading="lazy" />}</span>
+      <div>
+        <strong>{s.code}{canvasName(s)}</strong>
+        <div className="adm-small adm-muted">{s.title}</div>
+        {s.orders.map((o) => <div key={o} className="adm-small">{o}</div>)}
+        {s.problem && <div className="adm-small adm-hq__bad">{s.problem} : choisissez-en une plus grande.</div>}
       </div>
+      <FileButton slot={s} busy={progress?.busy} label="Choisir l’image" primary onFile={onFile} />
+      <Status progress={progress} />
     </section>
   );
 }
 
-/** Une image déjà faite, ou un tableau cherché par son code. */
+/** Une image déjà envoyée, ou un tableau cherché par son code. */
 function Done({ slot: s, progress, onFile }: RowProps) {
   return (
     <div className="adm-hq__card">
@@ -260,9 +208,9 @@ function Done({ slot: s, progress, onFile }: RowProps) {
       <div>
         <strong>{s.code}</strong>{canvasName(s)}
         <div className="adm-small adm-muted">{s.title}</div>
-        <div className={`adm-small ${s.hq ? 'adm-hq__ok' : 'adm-muted'}`}>{s.hq ? 'Image faite' : 'Pas encore faite'}</div>
+        <div className={`adm-small ${s.hq ? 'adm-hq__ok' : 'adm-muted'}`}>{s.hq ? 'Image envoyée' : 'Pas encore d’image'}</div>
       </div>
-      <FileButton slot={s} busy={progress?.busy} label={s.hq ? 'Remplacer' : 'Envoyer l’image finale'} onFile={onFile} />
+      <FileButton slot={s} busy={progress?.busy} label={s.hq ? 'Remplacer' : 'Choisir l’image'} onFile={onFile} />
       <Status progress={progress} />
     </div>
   );
@@ -280,7 +228,7 @@ function FileButton({ slot, busy = false, label, primary = false, onFile }: { sl
         type="file"
         accept={HQ_ACCEPT}
         disabled={busy}
-        aria-label={`Image finale de ${slot.name}`}
+        aria-label={`Choisir l’image de ${slot.name}`}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; onFile(f); }}
       />
     </label>
