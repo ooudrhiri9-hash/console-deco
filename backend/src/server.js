@@ -22,6 +22,7 @@ import { settingsRoutes } from './routes/settings.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { uploadRoutes, UPLOAD_DIR } from './routes/uploads.js';
 import { publishRoutes } from './routes/publish.js';
+import { printRoutes } from './routes/print.js';
 import { whatsappRoutes } from './routes/whatsapp.js';
 import { forcelogRoutes } from './routes/forcelog.js';
 import { d360, whatsappEnabled, whatsappProvider } from './lib/whatsapp.js';
@@ -105,6 +106,7 @@ app.use('/api/admin', adminOrderRoutes);
 app.use('/api/admin', adminMessageRoutes);
 app.use('/api/admin', uploadRoutes);
 app.use('/api/admin', publishRoutes);
+app.use('/api/admin', printRoutes);
 app.use('/api/admin', adminLeadRoutes);
 
 app.use('/api', catalogueRoutes);

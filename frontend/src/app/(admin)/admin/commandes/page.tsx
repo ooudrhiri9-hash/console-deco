@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import AdminShell from '@/admin/AdminShell';
 import { api, ApiError } from '@/admin/client';
 import { dateTime, dh } from '@/admin/format';
+import PrintPicker, { canPrint } from '@/admin/PrintPicker';
 import { codesOf, MAX_COD, parcelsOf, splitCod } from '@/admin/parcels';
 import { STATUS_LABEL, type AdminProduct, type Order, type OrderStatus } from '@/admin/types';
 import { confirmLink, editUrl, linkActive, waNumber } from '@/admin/waMessages';
@@ -783,6 +784,7 @@ function Row({
         <td className="adm-num">
           <span className="adm-quick adm-quick--end">
             {order.status === 'nouvelle' && <WhatsAppConfirm order={order} compact />}
+            {canPrint(order) && <PrintPicker reference={order.reference} small />}
             <button type="button" className="adm-btn adm-btn--sm" onClick={onToggle}>
               {open ? 'Fermer' : 'Détail'}
             </button>

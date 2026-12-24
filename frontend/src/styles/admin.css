@@ -224,3 +224,49 @@ a.adm-btn { display: inline-block; text-decoration: none; }
 .adm-same input { margin-top: .2rem; flex: none; }
 .adm-same .adm-badge { margin-left: .4rem; }
 .adm-same p { margin: 0; }
+
+/* Fenêtre « Choisir les images » : toiles de la commande en haut, dossier HQ dessous. */
+.adm-pick {
+  width: min(1040px, 96vw); height: min(860px, 94dvh); max-width: none; max-height: none; margin: auto; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--white); color: var(--ink);
+  font-family: var(--font-sans); text-align: left; white-space: normal;
+}
+.adm-pick[open] { display: flex; flex-direction: column; }
+.adm-pick::backdrop { background: rgba(20, 18, 15, .5); }
+.adm-pick__head, .adm-pick__foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1.25rem; }
+.adm-pick__head { border-bottom: 1px solid var(--line); }
+.adm-pick__head h2 { margin: 0; font-family: var(--font-display); font-size: 1.2rem; }
+.adm-pick__foot { border-top: 1px solid var(--line); }
+.adm-pick__body { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; display: grid; gap: 1rem; align-content: start; }
+.adm-pick__slots { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); }
+.adm-pick__slot, .adm-pick__img {
+  font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--white);
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+}
+.adm-pick__slot { display: flex; gap: .75rem; align-items: center; padding: .6rem; font-size: .85rem; }
+.adm-pick__slot img, .adm-pick__none { width: 72px; height: 90px; flex: none; object-fit: contain; background: var(--surface-alt); }
+.adm-pick__none { display: grid; place-items: center; text-align: center; font-size: .7rem; color: var(--ink-soft); }
+.adm-pick small { display: block; font-size: .76rem; color: var(--ink-soft); }
+.adm-pick small.is-bad { color: var(--danger); }
+.adm-pick small.is-ok { color: #245c33; }
+.adm-pick__slot:disabled { opacity: .6; cursor: default; }
+.adm-pick__slot.is-active, .adm-pick__img.is-active { outline: 2px solid var(--brass); outline-offset: 1px; border-color: var(--brass); }
+.adm-pick__grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.adm-pick__img { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; align-content: start; justify-items: start; padding: .5rem; font-size: .8rem; }
+.adm-pick__img:hover, .adm-pick__slot:not(:disabled):hover { border-color: var(--ink); }
+.adm-pick__thumb { width: 100%; aspect-ratio: 4 / 5; background: var(--surface-alt); }
+.adm-pick__thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+@media (max-width: 480px) { .adm-pick__grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* Fichier ouvert : la feuille qu'on remplit avant de créer le PDF. */
+.adm-open { display: grid; gap: .8rem; }
+.adm-open .adm-legend { font-size: .95rem; margin-bottom: .5rem; }
+.adm-open__sheet { display: block; width: 100%; height: auto; background: var(--surface-alt); border-radius: var(--radius); }
+.adm-open__chip { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .3rem .15rem .6rem; font-size: .8rem; border: 1px solid var(--line-strong); border-radius: 999px; }
+.adm-open__chip button { font: inherit; font-size: 1rem; line-height: 1; width: 1.6rem; height: 1.6rem; border: 0; border-radius: 999px; background: none; color: var(--danger); cursor: pointer; }
+.adm-open__chip button:hover { background: #fbeeec; }
+.adm-open__fit { padding: .4rem 0; border-bottom: 1px solid var(--line); font-size: .88rem; }
+.adm-open__fit button { margin-left: auto; }
+
+/* Impression : actions sur les toiles cochées, toujours visibles en bas de l'écran. */
+.adm-pickbar { position: sticky; bottom: .6rem; z-index: 5; padding: .8rem 1rem; background: #fff; border: 1px solid var(--brass); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, .18); }
