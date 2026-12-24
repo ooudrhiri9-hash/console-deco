@@ -12,6 +12,7 @@
  *   GET    /api/admin/print/hq              la bibliothèque HQ
  *   GET    /api/admin/print/hq/:name/thumb  vignette d'une image HQ
  *   POST   /api/admin/print/hq              ajoute / remplace une image ; `name` = <CODE>_<n>, le fichier garde le nom qu'il veut
+ *                                           (gros fichier : en morceaux, avec `upload`, `offset` et `total`)
  *
  * Voir lib/print.js pour les règles.
  */
@@ -475,21 +476,60 @@ const convert = (work) => {
   return run;
 };
 
+/**
+ * Un gros fichier arrive en morceaux, dans l'ordre : nginx refuse les envois de
+ * plus de 15 Mo. Le même morceau peut être renvoyé (connexion coupée) : on
+ * réécrit à partir de `offset`. → le fichier complet, ou null s'il en manque.
+ */
+async function joinPart(f, { upload: id, offset, total }) {
+  const refuse = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
+  const at = Number(offset);
+  const size = Number(total);
+  if (!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(at) || at < 0 || !Number.isSafeInteger(size) || at + f.size > size) refuse('Envoi invalide.');
+  if (size > UPLOAD_MB * 1024 * 1024) refuse(`Fichier trop lourd (${UPLOAD_MB} Mo au plus).`);
+  const whole = path.join(TMP_DIR, `${id}.part`);
+  if (at === 0) {
+    await dropOldParts();
+    await fsp.copyFile(f.path, whole);
+  } else {
+    const have = await fsp.stat(whole).then((st) => st.size, () => 0);
+    if (have < at) refuse('Envoi interrompu, recommencez.');
+    await fsp.truncate(whole, at);
+    await fsp.appendFile(whole, await fsp.readFile(f.path));
+  }
+  return at + f.size === size ? whole : null;
+}
+
+/** Envois abandonnés en route (page fermée) : effacés après 6 h. */
+async function dropOldParts() {
+  for (const name of await fsp.readdir(TMP_DIR)) {
+    const file = path.join(TMP_DIR, name);
+    const st = await fsp.stat(file).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > 6 * 3600e3) await fsp.rm(file, { force: true }).catch(() => {});
+  }
+}
+
 printRoutes.post('/print/hq', requireAdmin, (req, res) => {
   upload.single('file')(req, res, async (err) => {
     if (err) return void res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? `Fichier trop lourd (${UPLOAD_MB} Mo au plus).` : err.message });
     const f = req.file;
+    let src = f?.path;
     let out = '';
     try {
       if (!f) return void res.status(400).json({ error: 'Aucun fichier reçu.' });
       const m = `${req.body?.name || f.originalname.replace(/\.[^.]+$/, '')}`.toUpperCase().match(IMAGE_NAME);
       if (!m) return void res.status(400).json({ error: 'Nom attendu : CODE_numéro, par exemple TAB-028_1 ou DUO-007_2.' });
+      if (req.body.upload) {
+        const whole = await joinPart(f, req.body);
+        if (!whole) return void res.json({ ok: true, more: true });
+        src = whole;
+      }
       let meta;
-      try { meta = await sharp(f.path, { limitInputPixels: 5e8 }).metadata(); } catch { /* refusée ci-dessous */ }
+      try { meta = await sharp(src, { limitInputPixels: 5e8 }).metadata(); } catch { /* refusée ci-dessous */ }
       if (!meta || !FORMATS.includes(meta.format)) return void res.status(400).json({ error: 'Image illisible. Envoyez un JPEG, PNG, WebP ou TIFF.' });
       const target = hqFile(m[1], Number(m[2]));
-      out = `${f.path}.jpg`;
-      const info = await convert(() => sharp(f.path, { limitInputPixels: 5e8 })
+      out = `${src}.jpg`;
+      const info = await convert(() => sharp(src, { limitInputPixels: 5e8 })
         .rotate() // photo tournée (EXIF)
         .resize(HQ_SIDE, HQ_SIDE, { fit: 'inside', withoutEnlargement: true })
         .flatten({ background: '#ffffff' })
@@ -499,10 +539,12 @@ printRoutes.post('/print/hq', requireAdmin, (req, res) => {
       await fsp.rename(out, target);
       res.json({ ok: true, name: path.basename(target), width: info.width, height: info.height });
     } catch (e) {
+      if (e.status) return void res.status(e.status).json({ error: e.message });
       console.error('[print hq]', f?.originalname, e);
       res.status(500).json({ error: 'Enregistrement impossible, réessayez.' });
     } finally {
       if (f) await fsp.rm(f.path, { force: true }).catch(() => {});
+      if (src && src !== f.path) await fsp.rm(src, { force: true }).catch(() => {});
       if (out) await fsp.rm(out, { force: true }).catch(() => {});
     }
   });

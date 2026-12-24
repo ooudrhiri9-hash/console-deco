@@ -1,18 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from '@/components/Link';
 import AdminShell from '@/admin/AdminShell';
 import OpenFile, { type OpenState } from '@/admin/OpenFile';
 import PrintPicker from '@/admin/PrintPicker';
 import { api, ApiError, getToken } from '@/admin/client';
-import { HQ_ACCEPT, hqNameOf, uploadHq } from '@/admin/hqImages';
 import { dateTime } from '@/admin/format';
 import { apiUrl } from '@/config/api';
 
 /**
  * Impression des tableaux : la liste des toiles à imprimer (commandes
  * confirmées / expédiées), la création du fichier pour l'imprimeur
- * (feuille 152 cm, voir backend/src/lib/print.js) et la bibliothèque HQ.
+ * (feuille 152 cm, voir backend/src/lib/print.js). Les images : /admin/images-hq.
  */
 
 type Panel = {
@@ -54,8 +54,6 @@ type Sheet = {
   error?: string;
   items: { key: string; reference: string; code: string; panel: string }[];
 };
-
-type HqItem = { name: string; code: string; panel: number; width: number; height: number; bytes: number };
 
 const STATE: Record<Panel['state'], { label: string; cls: string }> = {
   attente: { label: 'Attend l’image', cls: 'adm-badge--warn' },
@@ -121,6 +119,7 @@ function ImpressionView() {
 
   const ready = panels.filter((p) => p.state === 'pret');
   const waiting = panels.filter((p) => p.state === 'attente');
+  const missing = [...new Set(waiting.filter((p) => p.problem.startsWith('Image manquante')).map((p) => p.imageName))];
   const pickedPanels = panels.filter((p) => picked.has(p.key));
   const pickedReady = pickedPanels.filter((p) => p.state === 'pret');
   const pickedArea = pickedPanels.reduce((s, p) => s + (p.size ? (p.size.w * p.size.h) / 1e4 : 0), 0);
@@ -345,7 +344,13 @@ function ImpressionView() {
         </div>
       )}
 
-      <HqLibrary missing={[...new Set(waiting.filter((p) => p.problem.startsWith('Image manquante')).map((p) => `${p.imageName}.jpg`))]} onChange={() => load(true)} />
+      {missing.length > 0 && (
+        <div className="adm-card">
+          <h2 className="adm-h" style={{ margin: 0 }}>Images manquantes</h2>
+          <p style={{ margin: '.4rem 0 .7rem' }}>{missing.join(', ')}</p>
+          <Link href="/admin/images-hq/" className="adm-btn adm-btn--primary">Envoyer les images</Link>
+        </div>
+      )}
     </div>
   );
 }
@@ -474,94 +479,6 @@ function Sheets({ sheets, onDownload, onAction }: {
             ))}
           </tbody>
         </table>
-      </div>
-    </div>
-  );
-}
-
-function HqLibrary({ missing, onChange }: { missing: string[]; onChange: () => void }) {
-  const [items, setItems] = useState<HqItem[] | null>(null);
-  const [msg, setMsg] = useState('');
-  const [sending, setSending] = useState(false);
-  const folder = useRef<HTMLInputElement>(null);
-
-  // « Choisir un dossier » : attribut que React ne connaît pas.
-  useEffect(() => { folder.current?.setAttribute('webkitdirectory', ''); }, []);
-
-  const load = useCallback(async () => {
-    try {
-      setItems((await api<{ items: HqItem[] }>('/api/admin/print/hq')).items);
-    } catch {
-      setItems([]);
-    }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
-  async function send(files: File[], replace: boolean) {
-    const images = files.filter((f) => /\.(jpe?g|png|webp|tiff?)$/i.test(f.name));
-    if (!images.length) return void setMsg('Aucune image ici.');
-    const have = new Set((items || []).map((i) => i.name.replace(/\.jpe?g$/i, '')));
-    const byName = new Map<string, File>();
-    const unknown: string[] = [];
-    const twice: string[] = [];
-    let kept = 0;
-    for (const f of images) {
-      const name = hqNameOf(f.webkitRelativePath || f.name);
-      if (!name) unknown.push(f.name);
-      else if (byName.has(name)) twice.push(f.name);
-      else if (!replace && have.has(name)) kept += 1;
-      else byName.set(name, f);
-    }
-    setSending(true);
-    const done: string[] = [];
-    const failed: string[] = [];
-    let at = 0;
-    for (const [name, f] of byName) {
-      at += 1;
-      setMsg(`Envoi ${at}/${byName.size} : ${f.name}…`);
-      try {
-        await uploadHq(f, name);
-        done.push(f.name);
-      } catch (e) {
-        failed.push(`${f.name} : ${e instanceof ApiError ? e.message : 'échec'}`);
-      }
-    }
-    const some = (list: string[]) => `${list.slice(0, 5).join(', ')}${list.length > 5 ? '…' : ''}`;
-    setMsg([
-      `${done.length} image(s) ajoutée(s).`,
-      kept ? `${kept} déjà en ligne, non renvoyée(s).` : '',
-      twice.length ? `${twice.length} en double, ignorée(s) : ${some(twice)}.` : '',
-      unknown.length ? `${unknown.length} sans code de tableau dans le nom, ignorée(s) : ${some(unknown)}. Utilisez « Choisir les images » sur la commande.` : '',
-      ...failed,
-    ].filter(Boolean).join(' '));
-    setSending(false);
-    await load();
-    onChange();
-  }
-
-  const codes = items ? new Set(items.map((i) => i.code)).size : 0;
-  return (
-    <div className="adm-card">
-      <h2 className="adm-h" style={{ margin: 0 }}>Bibliothèque HQ</h2>
-      <p className="adm-muted" style={{ marginTop: '.4rem' }}>
-        {items ? `${items.length} image(s) pour ${codes} tableau(x).` : 'Chargement…'} Pour une commande, utilisez « Choisir les images » : le nom du fichier n’a pas d’importance.
-        Pour en envoyer beaucoup d’un coup, le nom doit contenir le code (TAB-028.jpg, DUO-007_2.png).
-      </p>
-      {missing.length > 0 && (
-        <p className="adm-small" style={{ marginTop: '.4rem' }}>
-          Manquantes pour les commandes : <strong>{missing.join(', ')}</strong>
-        </p>
-      )}
-      <div className="adm-row" style={{ marginTop: '.6rem' }}>
-        <label className="adm-field">
-          <span>Un dossier entier (seulement les nouvelles images)</span>
-          <input ref={folder} type="file" style={{ maxWidth: '100%' }} multiple disabled={sending || !items} onChange={(e) => { const l = Array.from(e.target.files || []); e.target.value = ''; if (l.length) send(l, false); }} />
-        </label>
-        <label className="adm-field">
-          <span>Des fichiers (remplacent les anciennes)</span>
-          <input type="file" style={{ maxWidth: '100%' }} accept={HQ_ACCEPT} multiple disabled={sending || !items} onChange={(e) => { const l = Array.from(e.target.files || []); e.target.value = ''; if (l.length) send(l, true); }} />
-        </label>
-        {msg && <span className="adm-small">{msg}</span>}
       </div>
     </div>
   );

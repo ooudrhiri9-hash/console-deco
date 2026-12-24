@@ -261,7 +261,7 @@ function PickerWindow({ reference, onClose, onAdded }: {
 const thumbs = new Map<string, string>();
 
 /** Vignette demandée seulement quand elle arrive à l'écran : le dossier comptera des centaines d'images. */
-function Thumb({ item }: { item: HqItem }) {
+export function Thumb({ item }: { item: Pick<HqItem, 'name' | 'version'> }) {
   const id = `${item.name}@${item.version}`;
   const [src, setSrc] = useState(thumbs.get(id) || '');
   const box = useRef<HTMLSpanElement>(null);

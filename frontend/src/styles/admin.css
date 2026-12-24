@@ -270,3 +270,19 @@ a.adm-btn { display: inline-block; text-decoration: none; }
 
 /* Impression : actions sur les toiles cochées, toujours visibles en bas de l'écran. */
 .adm-pickbar { position: sticky; bottom: .6rem; z-index: 5; padding: .8rem 1rem; background: #fff; border: 1px solid var(--brass); border-radius: 4px; box-shadow: 0 4px 18px rgba(0, 0, 0, .18); }
+
+/* Images HQ : la photo du site à côté de l'image à imprimer. */
+.adm-hq { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
+.adm-hq__card { display: grid; gap: .55rem; align-content: start; min-width: 0; padding: .7rem; font-size: .88rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--white); }
+.adm-hq__card.is-over { outline: 2px dashed var(--brass); outline-offset: 2px; }
+.adm-hq__pics { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.adm-hq__pics figure { margin: 0; min-width: 0; }
+.adm-hq__pics .adm-pick__thumb { display: block; }
+.adm-hq__pics .adm-hq__none { display: grid; place-items: center; font-size: .74rem; color: var(--ink-soft); }
+.adm-hq__pics figcaption { margin-top: .2rem; font-size: .72rem; color: var(--ink-soft); }
+.adm-hq__btn { position: relative; display: grid; place-items: center; text-align: center; min-height: 2.5rem; cursor: pointer; }
+.adm-hq__btn input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.adm-hq__btn:focus-within { outline: 2px solid var(--brass); outline-offset: 2px; }
+.adm-hq__btn.is-busy { opacity: .5; }
+.adm-hq__bad { color: var(--danger); }
+.adm-hq__ok { color: #245c33; }
