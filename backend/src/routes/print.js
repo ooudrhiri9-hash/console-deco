@@ -198,7 +198,8 @@ async function panelsWithState({ all = false, ref = '' } = {}) {
 const WAIT_DAYS = 2;
 const FULL = 0.9;
 const pause = () => new Promise((r) => { setImmediate(r); });
-let openCache = { id: '', value: null };
+// null, pas '' : sans aucune toile prête, l'identifiant calculé est justement ''.
+let openCache = { id: null, value: null };
 
 const usable = (p) => !p.problem;
 const compose = (panels) => fillSheet(lotsOf(panels
