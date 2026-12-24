@@ -15,7 +15,7 @@ const NAV = [
   { href: '/admin/produits/', label: 'Pièces' },
   { href: '/admin/commandes/', label: 'Commandes' },
   { href: '/admin/impression/', label: 'Impression' },
-  { href: '/admin/images-hq/', label: 'Images à envoyer' },
+  { href: '/admin/images-hq/', label: 'Images HQ' },
   { href: '/admin/messages/', label: 'Messages' },
   { href: '/admin/reglages/', label: 'Réglages' },
 ];
